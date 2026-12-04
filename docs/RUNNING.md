@@ -171,6 +171,7 @@ nix run .#a2gs -- start --window     # a window at real speed; boots to the Find
 just a2gs-boot                       # headless: boot, read the card's ID, screenshot
 just a2gs-selftest                   # the harness against a live machine
 just a2gs-proof                      # a program of ours run by GS/OS at boot, on the card
+just a2gs-probe                      # what GS/OS gives a program, and the boot disk's room
 ```
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated

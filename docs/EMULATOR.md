@@ -184,3 +184,47 @@ line, says `bye` and quits. Its two scripts pass, with the card and without.
   place, 454 (227 KB). The VM's load file, about 255 KB (plan 2), does not
   fit even there: it goes on a second disk (`a2gs start --disk A --disk B`,
   the second in `flop4`) or a hard disk image.
+
+### For plan 2 (2026-12-03)
+
+Measured by `just a2gs-probe`: `target/a2gs/probe.c` run at boot as `Start`
+on the emulated IIgs (8 MB: `TotalMem` 8,519,680, `FreeMem` 8,173,744,
+`MaxBlock` 7,935,020), and the boot disk's room measured with cadius.
+
+- **Bank 0.** The largest block the Memory Manager grants there is
+  **33,024 bytes** (`$8100`): a binary search of `NewHandle`, fixed, locked,
+  `attrBank` at `$000000`, not crossing a bank. The design's 20 KB C stack
+  fits in it, with about 12 KB besides.
+- **A whole bank.** `NewHandle` of 64 KB that may not cross a bank is
+  granted, at `$060000`: bank-aligned, as it must be.
+- **The Loader honours a bank-aligned zero-filled segment.** A 64 KB
+  uninitialised array alone in its load segment, the segment marked `ALIGN`
+  and `BANKSIZE` `$10000`, was loaded at `$050000`. `ALIGN` alone is honoured
+  too: the segment starts a bank. A `BANKSIZE` of `$10000` on a segment
+  longer than 64 KB cannot be met, and GS/OS stops the launch: "Sorry,
+  system error $0201 occurred while trying to run the next application"
+  (the Memory Manager's "unable to allocate block").
+- **How to make one with ORCA.** ORCA/C puts every static array and struct
+  in one segment, `~ARRAYS`; the first try had a 17-byte table before the
+  array and a 257-byte struct after it, $10112 bytes in all. A segment to
+  align must hold one thing. By default the linker writes an
+  `~ExpressLoad` segment and stores the zero fill as 64 KB of zeros in the
+  file; with its `-X` (`orcalink -X`) the fill is one record ($4B bytes on
+  disk), and no ExpressLoad table contradicts a header edited after the
+  link. ORCA sets no alignment: `scripts/omf-align.py` sets `ALIGN` and
+  `BANKSIZE` of one segment, as `.#a2gs-probe` does.
+- **The boot disk's room.** `System.Disk.po` is 1,600 blocks: 99 free as
+  released, 470 without the Finder, 550 without `BASIC.System`, `Icons` and
+  `CDevs` as well. The VM's load file today (`target/build/cvm.omf`,
+  275,102 bytes) takes 520 blocks (516 of data, 22 all-zero blocks left
+  unallocated as ProDOS allows, and 4 index blocks; written to an empty
+  volume). So it fits by the count, with 30 to spare.
+- **But cadius wrote it short.** On that trimmed disk, cadius 1.4.5's
+  `ADDFILE` allocated 404 blocks, listed the file at its full size and 516
+  blocks, and reported nothing; read back, it differs from byte 216,066
+  (block 422) on. On an empty volume it writes all 520. A file cadius adds
+  is now always read back: `mkA2gsDisk` compares each one and fails the
+  build, and `just a2gs-probe` reports the comparison. For the VM, plan 2
+  can put it on a disk of its own (`a2gs start --disk boot --disk vm`, an
+  empty 800 KB volume in `flop4`), or build the boot volume fresh rather
+  than by deleting from the release's.

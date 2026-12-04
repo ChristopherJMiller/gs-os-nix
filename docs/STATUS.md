@@ -120,6 +120,26 @@ between typed lines, as `nix repl` has them; our own FST before the `.drv`
 goes to disk. Items 2 and 4 are designed when they start. Each item by the
 vm-change skill, committed when its gates pass.
 
+0. **The emulated IIgs** (Chris, 2026-12-03; ahead of item 1's tasks 6-8,
+   which wait behind it): GS/OS 6.0.4 in MAME 0.289 with the card, built by
+   Nix, driven by a harness, until our REPL answers there. Design:
+   [the emulated IIgs](superpowers/specs/2026-12-03-emulated-iigs-design.md).
+   Plan 1, [the machine and the harness](superpowers/plans/2026-12-03-emulated-iigs-1-machine-harness.md),
+   is done (2026-12-03; [RUNNING.md](RUNNING.md) Route 3, findings in
+   [EMULATOR.md](EMULATOR.md)):
+   ~~1. the machine built by Nix: MAME for the IIgs alone with the card, the
+   ROM by `requireFile`, GS/OS 6.0.4's disk, `a2gs start/peek/shot`~~;
+   ~~2. the harness: keys, the text screen, `wait-text`, scripts, save
+   states, the self-test~~;
+   ~~3. the mouse: move, click, down and up, drag, calibrate~~;
+   ~~4. a proof program GS/OS runs at boot: `.CONSOLE`, the card's hash of
+   `abc`, an echoed line~~;
+   ~~5. what plan 2 needs, measured (EMULATOR.md "For plan 2")~~.
+   **Next: plan 2**, the VM as a GS/OS program: its load file relocatable
+   (not `omf2bin`'s fixed banks), its regions from the Memory Manager or
+   aligned segments, its C stack in the 33 KB bank 0 has free, `--repl` on
+   `.CONSOLE`, and the boot disk with room for it.
+
 1. **Long lists** -- designed: [HEAP.md](HEAP.md) "Long lists". Today
    `sort` gives out at ~493 elements, `filter` at ~971, `genList` at
    ~1,460, `map` at ~1,995 and any list at ~10,000 (measured 2026-10-29).

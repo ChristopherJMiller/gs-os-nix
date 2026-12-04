@@ -465,6 +465,11 @@ a2gs-selftest:
 a2gs-proof:
     ./scripts/a2gs-proof.sh
 
+# What plan 2 needs: what GS/OS gives a program (target/a2gs/probe.c) and the
+# boot disk's room for the VM. 77 without the ROM.
+a2gs-probe:
+    ./scripts/a2gs-probe.sh
+
 # --- FPGA --------------------------------------------------------------------
 
 # Synthesis smoke test for ECP5 (see DECISIONS.md D10 for why not ice40).

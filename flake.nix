@@ -40,6 +40,18 @@
           cp proof $out/
         '';
         a2gs-disk-proof = self'.mkA2gsDisk { name = "proof"; start = self'.a2gs-proof + "/proof"; };
+        # What GS/OS gives a program, for plan 2 (target/a2gs/probe.c): linked
+        # without ExpressLoad, its 64 KB array's segment marked bank-aligned.
+        a2gs-probe = pkgs.runCommand "a2gs-probe"
+          { nativeBuildInputs = [ self'.orca-toolchain pkgs.python3 ]; } ''
+          cp ${./target/a2gs/probe.c} probe.c
+          orcacc -o probe probe.c
+          orcalink -X -o probe probe
+          python3 ${./scripts/omf-align.py} probe probe.aligned '~ARRAYS' 0x10000
+          mkdir -p $out
+          cp probe.aligned $out/probe
+        '';
+        a2gs-disk-probe = self'.mkA2gsDisk { name = "probe"; start = self'.a2gs-probe + "/probe"; };
         # Host-side, test-only fixture generator (D7, D16).
         nbc = self'.callPackage ./nix/pkgs/nbc.nix { };
         # The C toolchain (D18, docs/TOOLCHAIN.md): ORCA/C's official release,
@@ -158,6 +170,12 @@
             chmod -R +w a2gs
             python3 -m pytest -q -p no:cacheprovider a2gs/tests | tee $out
           '';
+
+        # scripts/omf-align.py, which marks a load segment bank-aligned
+        # (.#a2gs-probe), on a synthetic OMF file.
+        omf-align = pkgs.runCommand "check-omf-align" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 ${./scripts/omf-align.py} --selftest | tee $out
+        '';
 
         # --- L4: bytecode VM ---------------------------------------------------
 
@@ -838,7 +856,7 @@
         inherit (ours) verilated-card mame-a2nix;
         # The emulated IIgs (docs/RUNNING.md, Route 3). apple2gs-roms and a2gs
         # need the ROM in the store: nix/pkgs/apple2gs-roms.nix says how.
-        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs a2gs-proof a2gs-disk-proof;
+        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs a2gs-proof a2gs-disk-proof a2gs-probe a2gs-disk-probe;
         # The test-only fixture generator (D7/D16): `nix run .#nbc -- in.nix -o out.nbc`.
         inherit (ours) nbc;
         # The C toolchain (D18): ORCA/C's release, the harness, and the wrapper

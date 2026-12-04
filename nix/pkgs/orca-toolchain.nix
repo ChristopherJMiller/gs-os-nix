@@ -1,7 +1,7 @@
 # The C toolchain as ordinary commands (docs/TOOLCHAIN.md, D18).
 #
 #   orcacc   [-o NAME] [-I DIR]... [-O] [-d OUTDIR] FILE.c     -> NAME.root NAME.a
-#   orcalink [-o OUT] [-d OUTDIR] NAME...                       -> OUT (OMF load file)
+#   orcalink [-o OUT] [-d OUTDIR] [-X] NAME...                  -> OUT (OMF load file)
 #   omf2bin  [--org N] IN OUT                                   -> flat binary for a2min
 #   orcabuild -o OUT.bin [-O] [-I DIR]... FILE.c...             -> all three
 #
@@ -76,16 +76,19 @@ let
     name = "orcalink";
     text = ''
       ${common}
-      out=""; outdir="."; names=()
+      out=""; outdir="."; names=(); minusargs=()
       while [ $# -gt 0 ]; do
         case "$1" in
           -o) out=$2; shift 2 ;;
           -d) outdir=$2; shift 2 ;;
+          # the linker's -X: no ~ExpressLoad segment, whose table a segment
+          # edited after the link (scripts/omf-align.py) would contradict
+          -X) minusargs=(--minus X); shift ;;
           -*) echo "orcalink: unknown option $1" >&2; exit 2 ;;
           *) names+=("$1"); shift ;;
         esac
       done
-      [ "''${#names[@]}" -gt 0 ] || { echo "usage: orcalink [-o OUT] [-d OUTDIR] NAME..." >&2; exit 2; }
+      [ "''${#names[@]}" -gt 0 ] || { echo "usage: orcalink [-o OUT] [-d OUTDIR] [-X] NAME..." >&2; exit 2; }
       [ -n "$out" ] || out=$(basename "''${names[0]}")
       # The linker finds NAME.root, NAME.a, NAME.b ... by name in prefix 0.
       list=""
@@ -105,7 +108,7 @@ let
       # unresolved reference (measured); with --merr 8 an unresolved symbol
       # linked "successfully" into a binary that jumps to nowhere.
       if ! "$RUN" --orca "$ORCA" --map "0=$work" --sfile "$list" --dfile "$out" \
-          --lops 2 --merr 0 --plus S \
+          --lops 2 --merr 0 --plus S "''${minusargs[@]}" \
           "$ORCA/Languages/Linker#B5DB01" link "$list" "keep=$out" > "$work/link.log" 2>&1; then
         cat "$work/link.log"; exit 1
       fi

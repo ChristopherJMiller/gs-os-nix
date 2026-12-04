@@ -1,0 +1,6 @@
+# What GS/OS 6.0.4 gives a program (target/a2gs/probe.c, `just a2gs-probe`):
+# the Loader's placement of a bank-aligned segment, bank 0, a whole bank.
+wait-text "a2nix probe" --timeout 150
+wait-text "done"
+text
+shot $OUT/probe.png

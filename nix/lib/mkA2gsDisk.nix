@@ -39,6 +39,18 @@ runCommand "a2gs-disk-${name}" { nativeBuildInputs = [ cadius ]; } ''
   '') data)}
   cadius CHECKVOLUME boot.po > check.txt
   cadius CATALOG boot.po > catalog.txt
+  # Every file added reads back exact: cadius 1.4.5 can write a large file
+  # short onto a disk with the room for it, list it whole, and say nothing
+  # (docs/EMULATOR.md, "For plan 2").
+  mkdir back
+  ${lib.optionalString (start != null) ''
+    cadius EXTRACTFILE boot.po /System.Disk/System/Start back/ --quiet
+    cmp ${start} 'back/Start#B3DB03' || { echo "Start does not read back as written"; exit 1; }
+  ''}
+  ${lib.concatStrings (lib.mapAttrsToList (n: p: ''
+    cadius EXTRACTFILE boot.po '/System.Disk/Data/${lib.head (lib.splitString "#" n)}' back/ --quiet
+    cmp ${p} 'back/${n}' || { echo "${n} does not read back as written"; exit 1; }
+  '') data)}
   ${lib.optionalString (start != null) ''
     # the Finder has a resource fork (S16+); a load file from orcalink does not
     grep -qE '^ +Start +S16 ' catalog.txt || { cat catalog.txt; echo "Start was not replaced"; exit 1; }
