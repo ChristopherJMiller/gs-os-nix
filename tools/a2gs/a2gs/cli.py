@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import session as sess
 from .keys import UnknownKey, parse_chord
+from .mouse import CAL_B, CAL_C, DEFAULT_SCALE, HOME, MOUSE_HOLD, plan_moves, plan_steps, scale_from, to_counts
 from .proto import MachineDead, Session, WallTimeout, log_tail
 from .screen import decode_text, mode_of
 from .script import run_script
@@ -255,6 +256,7 @@ def cmd_load(args) -> int:
     s = _session(args)
     if not state_file(s, args.state).exists():
         raise Fail(f"no save state {args.state} in session {s.dir.name} ({state_file(s, args.state)})")
+    _update_machine(s, cursor=None)        # the loaded machine's cursor is wherever it was
     _ok(s.call("load", args.state), "load")
     return 0
 
@@ -263,6 +265,104 @@ def cmd_ports(args) -> int:
     print(_ok(_session(args).call("ports"), "ports").payload.decode(), end="")
     return 0
 
+
+CLICK_FRAMES = 3
+
+
+def _mouse(s: Session, moves: list[tuple[int, int]], buttons: int, frames: int = 0) -> None:
+    words = [str(buttons), str(frames), str(MOUSE_HOLD)] + [str(v) for mv in moves for v in mv]
+    _ok(s.call("mouse", *words, timeout_wall=60), "mouse")
+
+
+def _machine(s: Session) -> dict:
+    return json.loads((s.dir / "machine.json").read_text())
+
+
+def _update_machine(s: Session, **kv) -> None:
+    """Set keys in machine.json; a value of None removes its key."""
+    m = _machine(s)
+    for k, v in kv.items():
+        if v is None:
+            m.pop(k, None)
+        else:
+            m[k] = v
+    (s.dir / "machine.json").write_text(json.dumps(m, indent=2) + "\n")
+
+
+def _scale(s: Session) -> tuple[float, float]:
+    sc = _machine(s).get("scale")
+    return (float(sc[0]), float(sc[1])) if sc else DEFAULT_SCALE
+
+
+def calibrate(s: Session) -> tuple[float, float]:
+    """Counts per pixel: the cursor found in raw shots at two moves from home."""
+    from PIL import Image
+    d = s.dir / "calibrate"
+    shots = []
+    for name, moves in (("home", [HOME]), ("b", [HOME, *plan_steps(*CAL_B)]), ("c", [HOME, *plan_steps(*CAL_C)])):
+        _mouse(s, moves, 0)
+        with Image.open(shot(s, d / f"{name}.png", raw=True)) as im:
+            shots.append(im.convert("RGB"))
+    _update_machine(s, cursor=list(CAL_C))
+    scale = scale_from(*shots, (CAL_C[0] - CAL_B[0], CAL_C[1] - CAL_B[1]))
+    _update_machine(s, scale=list(scale))
+    return scale
+
+
+def _ints(args, n: int, usage: str) -> list[int]:
+    try:
+        if len(args.coords) == n:
+            return [int(c) for c in args.coords]
+    except ValueError:
+        pass
+    raise Fail(f"usage: a2gs {usage}")
+
+
+def _move_to(s: Session, x: int, y: int, scale: tuple[float, float]) -> None:
+    """The button up, home, then steps to screen pixel (x, y)."""
+    _mouse(s, plan_moves(x, y, scale), 0)
+    _update_machine(s, cursor=list(to_counts(x, y, scale)))
+
+
+def _held_to(s: Session, counts: tuple[int, int]) -> None:
+    """The button down, steps from where the last mouse command left the cursor."""
+    at = _machine(s).get("cursor")
+    if at is None:
+        raise Fail("no record of where the cursor is (a load forgets it): "
+                   "mouse move or mouse down at a point first")
+    _mouse(s, plan_steps(counts[0] - at[0], counts[1] - at[1]), 1)
+    _update_machine(s, cursor=list(counts))
+
+
+def cmd_mouse(args) -> int:
+    s = _session(args)
+    scale = _scale(s)
+    usage = {"move": "mouse move X Y", "click": "mouse click [X Y]", "down": "mouse down [X Y]",
+             "up": "mouse up [X Y]", "drag": "mouse drag X1 Y1 X2 Y2", "calibrate": "mouse calibrate"}
+    act = args.action
+    n = {"move": [2], "drag": [4], "calibrate": [0]}.get(act, [0, 2])
+    if len(args.coords) not in n:
+        raise Fail(f"usage: a2gs {usage[act]}")
+    xy = _ints(args, len(args.coords), usage[act])
+    try:
+        pts = [to_counts(xy[i], xy[i + 1], scale) for i in range(0, len(xy), 2)]
+    except ValueError as e:
+        raise Fail(str(e))
+    if act == "calibrate":
+        sx, sy = calibrate(s)
+        print(f"scale {sx:g} {sy:g} counts per pixel, in {s.dir / 'machine.json'}")
+        return 0
+    if act == "up" and pts:
+        _held_to(s, pts[0])
+    elif act != "up" and pts:
+        _move_to(s, xy[0], xy[1], scale)
+    if act in ("click", "down", "drag"):
+        _mouse(s, [], 1, CLICK_FRAMES)
+    if act == "drag":
+        _held_to(s, pts[1])
+    if act in ("click", "up", "drag"):
+        _mouse(s, [], 0)
+    return 0
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="a2gs", description="Drive an emulated Apple IIgs (MAME, the a2nix card).")
@@ -314,6 +414,10 @@ def parser() -> argparse.ArgumentParser:
     c = add("load", cmd_load, "load a save state")
     c.add_argument("state")
     add("ports", cmd_ports, "MAME's input fields, for keys.py")
+    c = add("mouse", cmd_mouse, "the mouse, in pixels of the 640 x 200 screen: move X Y, "
+            "click [X Y], down [X Y], up [X Y], drag X1 Y1 X2 Y2, calibrate")
+    c.add_argument("action", choices=["move", "click", "down", "up", "drag", "calibrate"])
+    c.add_argument("coords", nargs="*")
     return p
 
 

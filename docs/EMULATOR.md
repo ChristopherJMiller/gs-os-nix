@@ -94,8 +94,47 @@ and the entry says so.
   Finder had run: by the read and write taps on the card's registers, none
   of them touched it (the taps themselves are proved by plan task 4's
   program, which does).
-- **Speed.** `just a2gs-selftest`: about 60 s, 30 of them `test_live.py`'s
+- **Speed.** `just a2gs-selftest`: about 64 s with the mouse, 30 of them `test_live.py`'s
   three machines.
+
+### The mouse (2026-12-03)
+
+- **The technique.** MAME 0.289's IIgs has the ADB mouse of `macadb.cpp`:
+  ports `:macadb:MOUSE0` (`Mouse Button 0`, `Mouse Button 1`), `MOUSE1`
+  (`Mouse X`), `MOUSE2` (`Mouse Y`). Each axis is an 8-bit value, and at each
+  poll the mouse reports the change since the last, so the harness moves the
+  mouse by setting the axes with Lua's `field:set_value` and holds each value
+  for a poll. Three things in `macadb.cpp` shape how:
+  - the report is 7 bits signed, so a step is at most 63 counts;
+  - a change of more than 128 it takes for a wrap, but moves the same way,
+    a little: 255 to 0 is -1, 0 to 255 is +1. A move of many steps turns the
+    axis over at an end and owes that count to the next step;
+  - a report equal to the one before it is not sent, so steps of the same
+    size need a poll with no change between them. Each step is held two
+    frames (`MOUSE_HOLD`).
+- **Linear to the limit.** Under the Finder, from home (the cursor pinned at
+  the top left by a move of -4000, -4000), moves of 60, 40 counts in steps
+  of 1, 8 and 30, and of 126, 63 in steps of 63, held one frame or two, all
+  put the cursor's tip exactly that many pixels from the corner; so did 500,
+  150 in steps of 8 (the axis turned over twice) and moves back. No
+  acceleration up to 63 counts a step, the most a report holds:
+  `MOUSE_STEP` is 63. One count is one pixel on both axes of the 640 x 200
+  screen, and `mouse calibrate` measures `1 1`.
+- **Where the screen is.** In MAME's raw snapshot (704 x 231) the super
+  hi-res screen is x 32-671, y 16-215, one pixel per pixel (`SHR_ORIGIN`,
+  `SHR_SCALE`); the border is (34, 34, 255). `a2gs shot` doubles the rows.
+- **The cursor** is a black arrow outlined in white, its tip the hot spot;
+  the Finder's desktop is vertical stripes two pixels apart, so where the
+  outline is white on white it is invisible. Calibration finds the cursor as
+  what changed against a shot with it at home, at two moves an even number
+  of counts apart, so the stripes fall the same way under both.
+- **Menus are not sticky.** A press and release on the Special menu's title
+  (x 301-353, the title at 330, 5) left the screen as it was; with the
+  button held, the menu is down (Clean Up, Empty Trash, Preferences..., Icon
+  Info..., Shut Down; 54% of the pixels under the title change). Releasing
+  over Clean Up (360, 18) chose it. Hence `mouse down` and `mouse up`, and a
+  drag is the two: System.Disk dragged from (568, 31) to (400, 120) moved
+  there.
 - **Screenshots.** MAME's IIgs snapshot is 704 x 231: every line once.
   `a2gs shot` doubles it vertically (nearest neighbour) to 704 x 462, the
   shape of the screen; `--raw` keeps MAME's.

@@ -164,6 +164,82 @@ function verbs.press(args)
   end
 end
 
+-- The ADB mouse (MAME's macadb.cpp). MAME reads each axis as an 8-bit value
+-- and reports the change since its last poll, 7 bits signed: at most 63
+-- counts a poll. A change of more than 128 it takes for a wrap, moving a
+-- little the same way (255 -> 0 is -1, 0 -> 255 is +1). A report equal to
+-- the one before it is dropped, so each step is held for HOLD frames, long
+-- enough for a poll that sees no change between two steps. The axes are
+-- set with set_value; at an end of 0-255 an axis turns over, and the count
+-- that costs is owed to the next steps.
+local mouse = nil
+local function mouse_state()
+  if mouse then return mouse end
+  local function axis(tag, name)
+    return { field = field_of(tag .. "\t" .. name), v = machine.ioport.ports[tag]:read() & 0xff }
+  end
+  mouse = { x = axis(":macadb:MOUSE1", "Mouse X"), y = axis(":macadb:MOUSE2", "Mouse Y"),
+            button = field_of(":macadb:MOUSE0\tMouse Button 0") }
+  return mouse
+end
+
+-- One step of at most `step` counts toward `remaining`; returns the counts
+-- the IIgs will see.
+local function axis_step(a, remaining, step)
+  local s = math.max(-step, math.min(step, remaining))
+  if s == 0 then return 0 end
+  local nv = a.v + s
+  if nv > 255 then
+    if a.v == 255 then a.v = 0; a.field:set_value(0); return -1 end
+    nv = 255
+  elseif nv < 0 then
+    if a.v == 0 then a.v = 255; a.field:set_value(255); return 1 end
+    nv = 0
+  end
+  local moved = nv - a.v
+  a.v = nv
+  a.field:set_value(nv)
+  return moved
+end
+
+-- mouse BUTTONS FRAMES HOLD [DX DY]...: the button down (BUTTONS bit 0) or
+-- up from now on; then each move in turn, in steps of at most 63 counts,
+-- one every HOLD frames; answer 8 frames after the last step has been held
+-- and FRAMES frames have passed. mouse.py plans the moves.
+local ADB_MAX = 63
+function verbs.mouse(args)
+  local buttons, frames, hold = tonumber(args[1]), tonumber(args[2]), tonumber(args[3])
+  if not (buttons and frames and hold) or hold < 1 or #args % 2 == 0 then
+    error("mouse wants BUTTONS FRAMES HOLD [DX DY]...")
+  end
+  local moves = {}
+  for i = 4, #args, 2 do
+    local dx, dy = tonumber(args[i]), tonumber(args[i + 1])
+    if not (dx and dy) then error("mouse: a move is two integers, not " .. args[i] .. " " .. args[i + 1]) end
+    moves[#moves + 1] = { dx, dy }
+  end
+  local m = mouse_state()
+  if buttons & 1 == 1 then m.button:set_value(1) else m.button:clear_value() end
+  local frame, k, rx, ry, moved_at = 0, 0, 0, 0, 0
+  return function()
+    if frame % hold == 0 then
+      while rx == 0 and ry == 0 and k < #moves do
+        k = k + 1
+        rx, ry = moves[k][1], moves[k][2]
+      end
+      if rx ~= 0 or ry ~= 0 then
+        rx = rx - axis_step(m.x, rx, ADB_MAX)
+        ry = ry - axis_step(m.y, ry, ADB_MAX)
+        moved_at = frame
+      end
+    end
+    frame = frame + 1
+    if rx ~= 0 or ry ~= 0 or k < #moves then return false end
+    if frame < math.max(frames, moved_at + hold) + 8 then return false end
+    return true, true, ""
+  end
+end
+
 function verbs.ports()
   local out = {}
   for tag, port in pairs(machine.ioport.ports) do

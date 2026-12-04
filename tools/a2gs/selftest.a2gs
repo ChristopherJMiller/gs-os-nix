@@ -1,13 +1,27 @@
 # The harness's self-test on the default machine (`just a2gs-selftest`): the
 # boot banner read as text, the card's ID (slot 4 Your Card, from the battery
-# RAM fixture), the Finder, the Desk Accessories menu by keys, a save state
-# that brings it back, and waits and loads that must fail.
+# RAM fixture), the Finder, its Special menu opened by the mouse and an icon
+# dragged, the Desk Accessories menu by keys, a save state that brings it
+# back, and waits and loads that must fail.
 wait-text "ROM Version" --timeout 20
 shot $OUT/banner.png
 expect-peek 0xE0C0C1 A2
 sleep 100
 shot $OUT/finder.png
 expect-fail text
+mouse calibrate               # counts per pixel: 1 1 under the Finder
+shot $OUT/before-menu.png
+# The Special menu's title is at x 301-353 of the Finder's menu bar. A GS/OS
+# menu is open only while the button is down.
+mouse down 330 5
+shot $OUT/special-menu.png
+expect-shot-differs $OUT/before-menu.png $OUT/special-menu.png 300 12 120 60 0.10
+mouse up 330 5                # released on its title: nothing chosen
+shot $OUT/after-menu.png
+expect-fail expect-shot-differs $OUT/before-menu.png $OUT/after-menu.png 300 12 120 60 0.10
+mouse drag 568 31 400 120     # the System.Disk icon, to the middle
+shot $OUT/dragged.png
+expect-shot-differs $OUT/before-menu.png $OUT/dragged.png 380 115 60 30 0.10
 key Ctrl+OpenApple+Esc
 wait-text "Control Panel" --timeout 10
 save menu

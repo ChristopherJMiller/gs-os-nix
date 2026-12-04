@@ -94,7 +94,7 @@
             # --- Python testbenches and vector generation ---
             # Pinned to 3.13: cocotb 2.x does not support the 3.14 default interpreter.
             # libclang: scripts/hostlint/gcsafe.py (just c-lint).
-            (python313.withPackages (ps: with ps; [ cocotb pytest libclang ]))
+            (python313.withPackages (ps: with ps; [ cocotb pytest libclang pillow ]))
 
             # --- 65816 target ---
             cc65                 # ca65 --cpu 65816; the C compiler is 6502-only

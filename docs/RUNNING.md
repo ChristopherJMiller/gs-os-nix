@@ -190,6 +190,9 @@ after `start` talks to the latest session (`--name` picks another):
 | `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
 | `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
 | `a2gs ports` | MAME's input fields, for `keys.py`'s table |
+| `a2gs mouse move X Y` / `click [X Y]` | the mouse, in pixels of the 640 x 200 super hi-res screen: `a2gs mouse click 568 31` |
+| `a2gs mouse down [X Y]` / `up [X Y]` / `drag X1 Y1 X2 Y2` | the button held, moving with it held, released: `a2gs mouse down 330 5` opens the Finder's Special menu, `a2gs mouse up 360 18` chooses its first item |
+| `a2gs mouse calibrate` | measure counts per pixel from two screenshots, into the session |
 
 A session lives in `$A2GS_ROOT/<name>/` (default
 `${XDG_RUNTIME_DIR:-/tmp}/a2gs`): its pid, MAME's log, a writable copy of each
@@ -208,13 +211,29 @@ standard output; failures to standard error.
 above:
 
 - `expect-peek ADDR HEX`: the bytes at ADDR are HEX;
-- `expect-fail COMMAND...`: COMMAND must fail;
+- `expect-shot-differs A B X Y W H FRACTION`: at least FRACTION of the pixels
+  in the rectangle X Y W H of the screen differ between shots A and B;
+- `expect-fail COMMAND...`: COMMAND must fail (any of the above too);
 - `sleep SECONDS`, emulated.
 
 `$OUT` is the output directory. The script stops at the first failing line
 and names it. `tools/a2gs/selftest.a2gs` is the example `just a2gs-selftest`
-runs: the banner read as text, the card's ID, the Finder, the Desk
-Accessories menu by keys, a save state brought back, and waits that must fail.
+runs: the banner read as text, the card's ID, the Finder, its Special menu
+opened by the mouse and an icon dragged, the Desk Accessories menu by keys, a
+save state brought back, and waits that must fail.
+
+**The mouse.** Coordinates are pixels of the 640 x 200 super hi-res screen,
+(0, 0) at the top left, whatever the shot's size (`a2gs shot` is 704 x 462:
+the screen starts 32 pixels in and 32 down, each row twice). A move goes
+home first, the cursor pinned at the top left, then steps there, so it lands
+where it is told whatever the cursor did before. `down`, `up` and `drag`
+move with the button held from where the last mouse command left the
+cursor; a `load` forgets where that is. A GS/OS menu stays open only while
+the button is down: `click` on a menu's title opens and closes it, so to
+see a menu, `mouse down` on the title and take the shot; to choose an item,
+`mouse up` over it. Under the Finder, one count is one pixel on both axes;
+`mouse calibrate` measures it for another program and keeps it in the
+session's `machine.json`.
 
 **Save states.** MAME's IIgs saves and loads, but the card's MAME device
 saves none of its state, so `save` refuses ("card used since boot") once
