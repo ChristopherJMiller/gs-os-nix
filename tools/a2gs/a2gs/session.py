@@ -9,19 +9,28 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
 import time
 from pathlib import Path
 
-from .proto import MachineDead, Session, log_tail, pid_alive
+from .proto import MachineDead, Session, WallTimeout, log_tail, pid_alive
 
 MAME_DIRS = ("nvram", "cfg", "snap", "sta", "diff")
+# Everything a2gs makes in a session directory: start deletes no other.
+OURS = {"disk", "ctl", "pid", "argv", "machine.json", "mame.log", "calibrate", *MAME_DIRS}
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+DRIVES = ("flop3", "flop4")
 
 
 class SessionRunning(RuntimeError):
     pass
+
+
+class Refused(RuntimeError):
+    """A session a2gs will not make or touch: the message says why."""
 
 
 def root() -> Path:
@@ -34,8 +43,8 @@ def mame_argv(mame: str, sdir: Path, ram: str, card_slot: int | None, disks: lis
     argv = [mame, "apple2gs", "-ramsize", ram]
     if card_slot is not None:
         argv += [f"-sl{card_slot}", "a2nix"]
-    for flag, disk in zip(("-flop3", "-flop4"), disks):
-        argv += [flag, str(disk)]
+    for drive, disk in zip(DRIVES, disks):
+        argv += [f"-{drive}", str(disk)]
     if window:
         argv += ["-window", "-nomaximize", "-throttle", "-sound", "none"]
     else:
@@ -72,7 +81,21 @@ def bram_fixture(card_slot: int | None) -> Path | None:
 
 
 def session_dir(name: str) -> Path:
+    """The session's directory: a name, never a path (`start` deletes a stale
+    one, `stop` signals the pid it holds)."""
+    if not NAME.match(name):
+        raise Refused(f"{name!r} is not a session name: letters, digits, '.', '_' and '-', "
+                      f"starting with a letter or digit")
     return root() / name
+
+
+def _started(d: Path) -> float:
+    """When the session was last started: its pid file, which only start
+    writes (mouse, calibrate and load rewrite machine.json)."""
+    for f in ("pid", "argv", "machine.json"):
+        if (d / f).exists():
+            return (d / f).stat().st_mtime
+    return 0.0
 
 
 def latest() -> str:
@@ -80,14 +103,23 @@ def latest() -> str:
     dirs = [d for d in r.iterdir() if (d / "machine.json").exists()] if r.exists() else []
     if not dirs:
         raise FileNotFoundError(f"no a2gs session under {r}: run `a2gs start` first")
-    return max(dirs, key=lambda d: (d / "machine.json").stat().st_mtime).name
+    return max(dirs, key=_started).name
 
 
 def start(name: str, ram: str, card_slot: int | None, disks: list[Path], window: bool,
           keep: bool, wait_ready: bool = True, ready_timeout: float = 60.0) -> Session:
     sdir = session_dir(name)
     s = Session(sdir)
+    if len(disks) > len(DRIVES):
+        raise Refused(f"{len(disks)} disks, and the IIgs has two drives: flop3 and flop4")
+    bram = bram_fixture(card_slot)
+    if card_slot is not None and bram is None:
+        raise Refused(f"the card in slot {card_slot} needs battery RAM with slot {card_slot} set to "
+                      f"Your Card, and only slot 4 has it (tools/a2gs/bram/README): slot 4, or --no-card")
     if sdir.exists():
+        strange = sorted(p.name for p in sdir.iterdir() if p.name not in OURS)
+        if strange:
+            raise Refused(f"{sdir} is not an a2gs session (it holds {', '.join(strange[:3])}): left alone")
         if s.alive():
             raise SessionRunning(f"session {name} is running, pid {s.pid()}: `a2gs stop --name {name}` first")
         if not keep:
@@ -97,13 +129,12 @@ def start(name: str, ram: str, card_slot: int | None, disks: list[Path], window:
     for f in (sdir / "ctl").iterdir():              # commands never outlive their machine
         f.unlink()
     copies = []
-    for src in disks:
-        dst = sdir / "disk" / Path(src).name
+    for drive, src in zip(DRIVES, disks):
+        dst = sdir / "disk" / f"{drive}{Path(src).suffix}"   # by drive: two boot.po's are two disks
         if not (keep and dst.exists()):
             shutil.copyfile(src, dst)
             dst.chmod(0o644)
         copies.append(dst)
-    bram = bram_fixture(card_slot)
     rtc = sdir / "nvram" / "apple2gs" / "rtc"
     if bram and not (keep and rtc.exists()):
         rtc.parent.mkdir(parents=True, exist_ok=True)
@@ -129,9 +160,17 @@ def start(name: str, ram: str, card_slot: int | None, disks: list[Path], window:
             try:
                 s.call("time", timeout_wall=2.0)
                 break
-            except Exception:
+            except Exception as e:
                 if time.monotonic() > deadline:
-                    raise
+                    p.terminate()                   # not left running, unthrottled, unnoticed
+                    try:
+                        p.wait(5)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait()
+                    raise WallTimeout(f"MAME did not answer in {ready_timeout:.0f} s, so it was stopped "
+                                      f"({e.__class__.__name__}: {str(e).splitlines()[0]})\n"
+                                      f"{log_tail(sdir)}") from e
     return s
 
 

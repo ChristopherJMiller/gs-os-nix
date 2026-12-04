@@ -68,7 +68,7 @@ def test_disk_copied_writable(tmp_path, monkeypatch):
     monkeypatch.setenv("A2GS_LUA", "/h.lua")
     s = session.start("t", ram="8M", card_slot=4, disks=[src], window=False,
                       keep=False, wait_ready=False)
-    copy = s.dir / "disk" / "boot.po"
+    copy = s.dir / "disk" / "flop3.po"
     assert copy.read_bytes() == src.read_bytes()
     assert stat.S_IMODE(copy.stat().st_mode) == 0o644
 
@@ -102,3 +102,73 @@ def test_bram_with_the_card_in_slot_4(tmp_path, monkeypatch):
 def test_no_bram_without_the_card(tmp_path, monkeypatch):
     s = _start(tmp_path, monkeypatch, None)
     assert not (s.dir / "nvram" / "apple2gs" / "rtc").exists()
+
+
+# The final review's findings (2026-12-03).
+
+@pytest.mark.parametrize("name", ["/tmp/x", ".", "..", "a/b", "", "-x", "~"])
+def test_a_name_is_not_a_path(tmp_path, monkeypatch, name):
+    monkeypatch.setenv("A2GS_ROOT", str(tmp_path / "root"))
+    with pytest.raises(session.Refused, match="not a session name"):
+        session.session_dir(name)
+
+
+def test_start_leaves_a_directory_it_did_not_make(tmp_path, monkeypatch):
+    mine = tmp_path / "root" / "t"
+    mine.mkdir(parents=True)
+    (mine / "keep.txt").write_text("mine")
+    with pytest.raises(session.Refused, match="not an a2gs session"):
+        _start(tmp_path, monkeypatch, 4)
+    assert (mine / "keep.txt").read_text() == "mine"
+
+
+def test_two_disks_of_one_name_both_kept(tmp_path, monkeypatch):
+    a, b = tmp_path / "a" / "boot.po", tmp_path / "b" / "boot.po"
+    for f, fill in ((a, b"\1"), (b, b"\2")):
+        f.parent.mkdir()
+        f.write_bytes(fill * 1024)
+    _start(tmp_path, monkeypatch, 4)                # the environment; then a session of two disks
+    s = session.start("u", ram="8M", card_slot=4, disks=[a, b], window=False,
+                      keep=False, wait_ready=False)
+    argv = (s.dir / "argv").read_text().split("\n")
+    flop3, flop4 = Path(argv[argv.index("-flop3") + 1]), Path(argv[argv.index("-flop4") + 1])
+    assert flop3.read_bytes() == a.read_bytes()
+    assert flop4.read_bytes() == b.read_bytes()
+
+
+def test_a_card_slot_without_battery_ram_refused(tmp_path, monkeypatch):
+    with pytest.raises(session.Refused, match="slot 5"):
+        _start(tmp_path, monkeypatch, 5)
+
+
+def test_latest_is_the_last_started(tmp_path, monkeypatch):
+    monkeypatch.setenv("A2GS_ROOT", str(tmp_path))
+    for when, n in ((1000, "t"), (1001, "u")):
+        (tmp_path / n).mkdir()
+        for f in ("machine.json", "pid", "argv"):
+            (tmp_path / n / f).write_text("{}\n" if f == "machine.json" else "1\n")
+            os.utime(tmp_path / n / f, (when, when))
+    os.utime(tmp_path / "t" / "machine.json", (2000, 2000))   # a mouse command on t
+    assert session.latest() == "u"
+
+
+def test_a_start_that_never_answers_is_stopped(tmp_path, monkeypatch):
+    import sys
+    from a2gs.proto import WallTimeout, pid_alive
+    fake = tmp_path / "mame"
+    fake.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(60)\n")
+    fake.chmod(0o755)
+    _start(tmp_path, monkeypatch, 4)
+    monkeypatch.setenv("A2GS_MAME", str(fake))
+    with pytest.raises(WallTimeout, match="stopped"):
+        session.start("u", ram="8M", card_slot=4, disks=[tmp_path / "store" / "boot.po"],
+                      window=False, keep=False, wait_ready=True, ready_timeout=1)
+    assert not pid_alive(int((tmp_path / "root" / "u" / "pid").read_text()))
+
+
+def test_a_third_disk_refused(tmp_path, monkeypatch):
+    _start(tmp_path, monkeypatch, 4)
+    d = tmp_path / "store" / "boot.po"
+    with pytest.raises(session.Refused, match="two drives"):
+        session.start("u", ram="8M", card_slot=4, disks=[d, d, d], window=False,
+                      keep=False, wait_ready=False)

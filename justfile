@@ -442,9 +442,11 @@ mame-slots:
 # --- The emulated IIgs (docs/RUNNING.md, Route 3) ----------------------------
 
 # Drive the emulated IIgs: `just a2gs start --window`, `just a2gs shot x.png`.
-# Needs the ROM in the store (nix/pkgs/apple2gs-roms.nix says how).
+# Needs the ROM in the store (nix/pkgs/apple2gs-roms.nix says how). Each
+# argument passes as it was given (a Nix line has `;`, braces and quotes).
+[positional-arguments]
 a2gs *args:
-    nix run .#a2gs -- {{args}}
+    nix run .#a2gs -- "$@"
 
 # The harness's tests that need no ROM (also checks.a2gs-unit).
 a2gs-unit:

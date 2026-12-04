@@ -75,7 +75,7 @@ def cmd_start(args) -> int:
 
 
 def cmd_stop(args) -> int:
-    name = args.name or sess.latest()
+    name = _session(args).dir.name                  # a typo is refused, not "stopped"
     sess.stop(name)
     print(f"stopped {name}")
     return 0
@@ -222,7 +222,8 @@ def in_process(name: str):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
-                rc = main(words + ["--name", name])
+                # --name right after the verb: the line's own words may end with `-- -1`
+                rc = main(words[:1] + ["--name", name] + words[1:])
             except SystemExit as e:                 # argparse refusing the line
                 rc = e.code if isinstance(e.code, int) else 2
         return rc, (out.getvalue() + err.getvalue()).strip()
@@ -425,6 +426,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return args.fn(args)
-    except (Fail, MachineDead, WallTimeout, sess.SessionRunning, FileNotFoundError) as e:
+    except (Fail, MachineDead, WallTimeout, sess.SessionRunning, sess.Refused, FileNotFoundError) as e:
         print(f"a2gs {args.cmd}: {e}", file=sys.stderr)
         return 1

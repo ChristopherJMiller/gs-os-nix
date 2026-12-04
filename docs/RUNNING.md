@@ -1,7 +1,9 @@
 # Running 65816 code against the card
 
 Four routes, for four different jobs. Routes 0-2 need `nix develop`; route 3
-needs only Nix and Apple's ROM.
+needs Nix and Apple's ROM (`just a2gs ...` runs the harness from the flake;
+its recipes that build or check disks, `a2gs-selftest`, `-proof` and
+`-probe`, want the dev shell too: `nix develop -c just a2gs-proof`).
 
 | Route | Command | ROMs? | Job |
 |---|---|---|---|
@@ -176,15 +178,16 @@ just a2gs-probe                      # what GS/OS gives a program, and the boot 
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated
 seconds, enough to boot to the Finder, take about 11 seconds. Every command
-after `start` talks to the latest session (`--name` picks another):
+after `start` talks to the session started last (`--name` picks another: a
+name, of letters, digits, `.`, `_` and `-`, never a path):
 
 | Command | Does |
 |---|---|
-| `a2gs start [--ram 8M] [--card-slot S \| --no-card] [--disk D]... [--window] [--keep]` | start a machine; the first disk in `flop3` (3.5"), a second in `flop4` |
+| `a2gs start [--ram 8M] [--card-slot 4 \| --no-card] [--disk D]... [--window] [--keep]` | start a machine; the first disk in `flop3` (3.5"), a second in `flop4`. The card goes in slot 4, the one slot with battery RAM that sets it to Your Card (`tools/a2gs/bram/README`); another slot is refused. A machine that does not answer within 60 s is stopped, not left running |
 | `a2gs peek ADDR [LEN]` / `poke ADDR HEX` | read or write memory, 24-bit addresses (`0xE0C0C1`) |
 | `a2gs sleep SECONDS` | run that many emulated seconds |
 | `a2gs shot FILE [--raw]` | a screenshot, PNG |
-| `a2gs status` / `log [-n N]` / `stop` | how it was started and its emulated time; MAME's log; stop |
+| `a2gs status` / `log [-n N]` / `stop` | how it was started and its emulated time; MAME's log; stop (a name with no session is refused) |
 | `a2gs type TEXT` | type through MAME's natural keyboard: `\r` (or `\n`) is Return, `\t` Tab, `\e` Esc, `\\` a backslash. `a2gs type '{ a = 1; }\r'` |
 | `a2gs key CHORD...` | press keys, in turn: `a2gs key Ctrl+OpenApple+Esc`, `a2gs key Down Down Return`. Names: `Return Esc Tab Delete Space Left Right Up Down Ctrl OpenApple Option Shift Reset`, letters, digits |
 | `a2gs text [--raw]` | the text screen, decoded (40 or 80 columns, MouseText as `░`); in a graphics mode it fails, saying which, unless `--raw` |
@@ -198,8 +201,11 @@ after `start` talks to the latest session (`--name` picks another):
 
 A session lives in `$A2GS_ROOT/<name>/` (default
 `${XDG_RUNTIME_DIR:-/tmp}/a2gs`): its pid, MAME's log, a writable copy of each
-disk, and MAME's `nvram`/`cfg`/`snap` directories, so each session starts from
-what Nix built, not from what the last one left. `--keep` reuses them.
+disk named by its drive (`disk/flop3.po`, `disk/flop4.po`), and MAME's
+`nvram`/`cfg`/`snap` directories, so each session starts from what Nix built,
+not from what the last one left. `--keep` reuses them. `start` deletes a
+stale session's directory and starts over, but refuses one holding anything
+a2gs did not make.
 `mkA2gsDisk` (`nix/lib/mkA2gsDisk.nix`) builds a boot disk with our program
 as `/System.Disk/System/Start` in place of the Finder, and `CARD.SLOT` beside
 it; `a2gs start` holds the machine's card slot to that file.

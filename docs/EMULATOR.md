@@ -181,9 +181,9 @@ line, says `bye` and quits. Its two scripts pass, with the card and without.
   about 21 s of wall time after its builds.
 - **Room on the disk.** `System.Disk.po` is 1,600 blocks (800 KB). With the
   Finder as `Start` 97 are free (48.5 KB); with the proof (13 blocks) in its
-  place, 454 (227 KB). The VM's load file, about 255 KB (plan 2), does not
-  fit even there: it goes on a second disk (`a2gs start --disk A --disk B`,
-  the second in `flop4`) or a hard disk image.
+  place, 454 (227 KB). (Superseded by "For plan 2" below: the VM's load
+  file, 275,102 bytes, needs 520 blocks, which a boot disk trimmed further
+  has by the count, though cadius wrote it short there.)
 
 ### For plan 2 (2026-12-03)
 
@@ -194,7 +194,9 @@ on the emulated IIgs (8 MB: `TotalMem` 8,519,680, `FreeMem` 8,173,744,
 - **Bank 0.** The largest block the Memory Manager grants there is
   **33,024 bytes** (`$8100`): a binary search of `NewHandle`, fixed, locked,
   `attrBank` at `$000000`, not crossing a bank. The design's 20 KB C stack
-  fits in it, with about 12 KB besides.
+  fits in it, with about 12 KB besides. The probe's load file has no
+  direct-page/stack segment, so the default one GS/OS gives a program was
+  already allocated: a VM that brings its own stack segment frees that one.
 - **A whole bank.** `NewHandle` of 64 KB that may not cross a bank is
   granted, at `$060000`: bank-aligned, as it must be.
 - **The Loader honours a bank-aligned zero-filled segment.** A 64 KB

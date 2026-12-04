@@ -46,3 +46,34 @@ def test_load_forgets_the_cursor(tmp_path, monkeypatch, capsys):
     (tmp_path / "t" / "sta" / "apple2gs" / "s.sta").write_bytes(b"")
     cli.main(["load", "s", "--name", "t"])                      # MAME is not running: fails after
     assert "cursor" not in json.loads((tmp_path / "t" / "machine.json").read_text())
+
+
+# The final review's findings (2026-12-03).
+
+def test_start_refuses_a_path_as_its_name(tmp_path, monkeypatch, capsys):
+    import shutil
+    monkeypatch.setenv("A2GS_ROOT", str(tmp_path / "root"))
+    for k, v in (("A2GS_MAME", shutil.which("true")), ("A2GS_ROMPATH", "/roms"), ("A2GS_LUA", "/h.lua")):
+        monkeypatch.setenv(k, v)
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep.txt").write_text("mine")
+    disk = tmp_path / "boot.po"
+    disk.write_bytes(b"\0" * 1024)
+    assert cli.main(["start", "--name", str(victim), "--disk", str(disk)]) == 1
+    assert (victim / "keep.txt").read_text() == "mine"
+    assert "not a session name" in capsys.readouterr().err
+
+
+def test_stop_of_no_such_session(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("A2GS_ROOT", str(tmp_path))
+    (tmp_path / "t").mkdir()
+    (tmp_path / "t" / "machine.json").write_text("{}")
+    assert cli.main(["stop", "--name", "nosuch"]) == 1
+    assert "no session nosuch" in capsys.readouterr().err
+
+
+def test_a_script_can_type_a_leading_dash(tmp_path, monkeypatch):
+    _session_dir(tmp_path, monkeypatch)
+    rc, out = cli.in_process("t")(["type", "--", "-1\\r"])
+    assert rc == 1 and "not running" in out, out    # past argparse, to the (absent) machine
