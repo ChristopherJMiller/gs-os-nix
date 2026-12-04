@@ -1,0 +1,117 @@
+# MAME 0.289's apple2gs input fields (port tag, tab, field name), from
+# Lua's manager.machine.ioport.ports on 2026-12-03: what keys.py's table must name.
+:a2_config	CPU type
+:a2_config	Disable CDA Control Panel
+:macadb:KEY0	Keyboard
+:macadb:KEY0	a  A
+:macadb:KEY0	b  B
+:macadb:KEY0	c  C
+:macadb:KEY0	d  D
+:macadb:KEY0	e  E
+:macadb:KEY0	f  F
+:macadb:KEY0	g  G
+:macadb:KEY0	h  H
+:macadb:KEY0	q  Q
+:macadb:KEY0	r  R
+:macadb:KEY0	s  S
+:macadb:KEY0	v  V
+:macadb:KEY0	w  W
+:macadb:KEY0	x  X
+:macadb:KEY0	z  Z
+:macadb:KEY1	-  _
+:macadb:KEY1	0  )
+:macadb:KEY1	1  !
+:macadb:KEY1	2  @
+:macadb:KEY1	3  #
+:macadb:KEY1	4  $
+:macadb:KEY1	5  %
+:macadb:KEY1	6  ^
+:macadb:KEY1	7  &
+:macadb:KEY1	8  *
+:macadb:KEY1	9  (
+:macadb:KEY1	=  +
+:macadb:KEY1	Keyboard
+:macadb:KEY1	]  }
+:macadb:KEY1	o  O
+:macadb:KEY1	t  T
+:macadb:KEY1	y  Y
+:macadb:KEY2	'  "
+:macadb:KEY2	,  <
+:macadb:KEY2	.  >
+:macadb:KEY2	/  ?
+:macadb:KEY2	;  :
+:macadb:KEY2	Keyboard
+:macadb:KEY2	Return
+:macadb:KEY2	[  {
+:macadb:KEY2	\  |
+:macadb:KEY2	i  I
+:macadb:KEY2	j  J
+:macadb:KEY2	k  K
+:macadb:KEY2	l  L
+:macadb:KEY2	m  M
+:macadb:KEY2	n  N
+:macadb:KEY2	p  P
+:macadb:KEY2	u  U
+:macadb:KEY3	Backspace
+:macadb:KEY3	Caps Lock
+:macadb:KEY3	Command / Open Apple
+:macadb:KEY3	Control
+:macadb:KEY3	Down Arrow
+:macadb:KEY3	Esc
+:macadb:KEY3	Keyboard
+:macadb:KEY3	Left Arrow
+:macadb:KEY3	Option / Solid Apple
+:macadb:KEY3	Right Arrow
+:macadb:KEY3	Shift
+:macadb:KEY3	Space
+:macadb:KEY3	Tab
+:macadb:KEY3	Up Arrow
+:macadb:KEY3	`  ~
+:macadb:KEY4	Keyboard
+:macadb:KEY4	Keypad *
+:macadb:KEY4	Keypad +
+:macadb:KEY4	Keypad -
+:macadb:KEY4	Keypad .
+:macadb:KEY4	Keypad /
+:macadb:KEY4	Keypad Clear
+:macadb:KEY4	Keypad Enter
+:macadb:KEY5	Keyboard
+:macadb:KEY5	Keypad 0
+:macadb:KEY5	Keypad 1
+:macadb:KEY5	Keypad 2
+:macadb:KEY5	Keypad 3
+:macadb:KEY5	Keypad 4
+:macadb:KEY5	Keypad 5
+:macadb:KEY5	Keypad 6
+:macadb:KEY5	Keypad 7
+:macadb:KEY5	Keypad 8
+:macadb:KEY5	Keypad 9
+:macadb:KEY5	Keypad =
+:macadb:KEY5	Reset / Power
+:macadb:KEY6	F10
+:macadb:KEY6	F11
+:macadb:KEY6	F12
+:macadb:KEY6	F13
+:macadb:KEY6	F14
+:macadb:KEY6	F3
+:macadb:KEY6	F5
+:macadb:KEY6	F6
+:macadb:KEY6	F7
+:macadb:KEY6	F8
+:macadb:KEY6	F9
+:macadb:KEY6	Keyboard
+:macadb:KEY7	Delete
+:macadb:KEY7	End
+:macadb:KEY7	F1
+:macadb:KEY7	F15
+:macadb:KEY7	F2
+:macadb:KEY7	F4
+:macadb:KEY7	Home
+:macadb:KEY7	Insert/Help
+:macadb:KEY7	Keyboard
+:macadb:KEY7	Page Down
+:macadb:KEY7	Page Up
+:macadb:MOUSE0	Mouse Button 0
+:macadb:MOUSE0	Mouse Button 1
+:macadb:MOUSE1	Mouse X
+:macadb:MOUSE2	Mouse Y

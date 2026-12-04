@@ -455,6 +455,11 @@ a2gs-unit:
 a2gs-boot:
     ./scripts/a2gs-boot.sh
 
+# The harness against a live machine: tools/a2gs/selftest.a2gs (text, keys,
+# waits, a save state), then tools/a2gs/tests/test_live.py. 77 without the ROM.
+a2gs-selftest:
+    ./scripts/a2gs-selftest.sh
+
 # --- FPGA --------------------------------------------------------------------
 
 # Synthesis smoke test for ECP5 (see DECISIONS.md D10 for why not ice40).

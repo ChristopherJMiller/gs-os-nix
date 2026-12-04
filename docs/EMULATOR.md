@@ -48,11 +48,54 @@ and the entry says so.
   reads `$A2`, the card's ID. A real IIgs will want the same setting, made the
   same way (Control Panel, Slots); whether its hardware also gates `$C0nX` by
   it is for the real machine to answer. `just a2gs-boot` reports the setting
-  it finds, then sets the bit, so it tests the card. The harness's keys (plan
-  task 2) set it in the Control Panel and keep the battery RAM that results
-  (`nvram/apple2gs/rtc`, 256 bytes) as a fixture each session starts from,
-  so a program on the disk finds the card as it would on a configured
+  it finds, then sets the bit, so it tests the card.
+- **The battery RAM fixture.** The Control Panel, driven by `a2gs key`, set
+  slot 4 to Your Card; MAME wrote the battery RAM out at `stop`
+  (`nvram/apple2gs/rtc`, 256 bytes). Against the default it differs in byte
+  `$24` (0 to 1) and the checksum, `$FC-$FF`. It is
+  `tools/a2gs/bram/slot4-card.rtc` (its README says how it was made), and
+  every session with the card in slot 4 starts from it: `$C02D` is `$90` from
+  the boot banner on, the card reads `$A2`, and the Finder comes up as
+  before. A program on the disk finds the card as it would on a configured
   machine.
+
+### The harness: keys, the screen, save states (2026-12-03)
+
+- **The keyboard is ADB.** MAME 0.289's IIgs has the Mac ADB keyboard,
+  ports `:macadb:KEY0`-`KEY7`; a letter's field is named `a  A` (plain, two
+  spaces, shifted), and one field is `;  :`, so a field is named by its port
+  and its name with a tab between. Return is `KEY2`; Esc, Tab, the arrows,
+  Control, `Command / Open Apple`, `Option / Solid Apple`, Shift and
+  `Backspace` (the IIgs DELETE key) are `KEY3`; `Reset / Power` is `KEY5`.
+  `tools/a2gs/tests/ports-0.289.txt` is the listing; a test holds `keys.py`
+  to it.
+- **A chord's modifiers must go down first.** With Ctrl, Open Apple and Esc
+  set in the same frame, the IIgs saw Esc alone (`$C000` read `$1B`) and no
+  menu opened. `press` now puts a chord's keys down two frames apart, in
+  order, holds them six frames, and answers eight frames after the release.
+- **Keys can be lost while a screen draws.** Five Downs sent as the Control
+  Panel opened moved the cursor four times. A key per command with a short
+  `sleep` between, or a `wait-text` for the screen first, is reliable; the
+  Control Panel's keyboard buffering is off by default.
+- **The Desk Accessories menu is the text-mode check.** Ctrl+OpenApple+Esc
+  over the Finder switches to 40-column text: `Desk Accessories`, `Control
+  Panel`, `Alternate Display Mode`, `Quit`, framed in MouseText (`text`
+  shows it as `░`). Esc does not leave it in this ROM; Quit does.
+- **Text and natural keyboard.** The boot banner (`Apple IIgs`, `ROM
+  Version  3`) reads as text for the first few seconds; then GS/OS's boot is
+  super hi-res and `text` says so. `type` posts through MAME's natural
+  keyboard and answers when the posting is done; `$C000` showed `a` and `b`
+  as typed.
+- **Save states.** MAME's IIgs saves and loads (`sta/apple2gs/NAME.sta`,
+  ~330 KB). The self-test saves with the menu open, quits it, loads, and the
+  menu is back, the emulated time rolled back with it. A `load` of a missing
+  state was answered as if done and the machine rebooted, so `a2gs load`
+  checks the file first. Saving was allowed after the ROM, GS/OS and the
+  Finder had run: by the read and write taps on the card's registers, none
+  of them touched it (the taps themselves are proved by plan task 4's
+  program, which does).
+- **Speed.** `just a2gs-selftest`: about 60 s, 30 of them `test_live.py`'s
+  three machines.
 - **Screenshots.** MAME's IIgs snapshot is 704 x 231: every line once.
   `a2gs shot` doubles it vertically (nearest neighbour) to 704 x 462, the
   shape of the screen; `--raw` keeps MAME's.

@@ -7,15 +7,21 @@ what it saw: the machine's state, the emulated time, MAME's log.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
+import re
 import shutil
 import sys
 import time
 from pathlib import Path
 
 from . import session as sess
+from .keys import UnknownKey, parse_chord
 from .proto import MachineDead, Session, WallTimeout, log_tail
+from .screen import decode_text, mode_of
+from .script import run_script
 
 
 class Fail(Exception):
@@ -137,6 +143,127 @@ def cmd_log(args) -> int:
     return 0
 
 
+ESCAPES = {"r": "\r", "n": "\r", "t": "\t", "e": "\x1b", "\\": "\\"}
+
+
+def unescape(text: str) -> str:
+    """`type`'s escapes: \\r and \\n are Return, \\t Tab, \\e Esc, \\\\ a backslash."""
+    out, i = [], 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and i + 1 < len(text) and text[i + 1] in ESCAPES:
+            out.append(ESCAPES[text[i + 1]])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def cmd_type(args) -> int:
+    _ok(_session(args).call("post", unescape(args.text), timeout_wall=30 + len(args.text)), "type")
+    return 0
+
+
+KEY_FRAMES = 6          # a key held 0.1 s: the ADB keyboard is scanned every frame
+
+
+def cmd_key(args) -> int:
+    s = _session(args)
+    for chord in args.chords:
+        try:
+            fields = parse_chord(chord)
+        except UnknownKey as e:
+            raise Fail(str(e))
+        _ok(s.call("press", str(KEY_FRAMES), *fields), f"key {chord}")
+    return 0
+
+
+def screen_of(s: Session) -> tuple[str, list[str], float]:
+    """The machine's video mode, its text page decoded, and the emulated time."""
+    rsp = _ok(s.call("screen"), "screen")
+    raw = rsp.payload
+    main, aux, sw = raw[:1024], raw[1024:2048], raw[2048:2053]
+    rows = decode_text(main, aux, col80=bool(sw[1] & 0x80), altchar=bool(sw[2] & 0x80))
+    return mode_of(sw), rows, rsp.time
+
+
+def cmd_text(args) -> int:
+    mode, rows, t = screen_of(_session(args))
+    if mode not in ("text40", "text80") and not args.raw:
+        raise Fail(f"not a text mode: {mode} (at {t:.2f} s); --raw reads the text page anyway")
+    print("\n".join(rows if args.raw else [r.rstrip() for r in rows]))
+    return 0
+
+
+def cmd_wait_text(args) -> int:
+    s = _session(args)
+    pattern = re.compile(args.regex)
+    timeout = float(args.timeout)
+    cap = float(args.wall_cap) if args.wall_cap is not None else 30 + 2 * timeout
+    t0 = _ok(s.call("time"), "time").time
+    w0 = time.monotonic()
+    while True:
+        mode, rows, t = screen_of(s)
+        if mode in ("text40", "text80") and pattern.search("\n".join(rows)):
+            return 0
+        if t - t0 > timeout or time.monotonic() - w0 > cap:
+            why = (f"{timeout:g} emulated seconds passed" if t - t0 > timeout
+                   else f"the wall-clock cap of {cap:g} s passed at {t - t0:.1f} emulated seconds")
+            screen = "\n".join(r.rstrip() for r in rows)
+            raise Fail(f"no {args.regex!r} on the screen: {why} (at {t:.2f} s, mode {mode})\n{screen}")
+        time.sleep(0.05)
+
+
+def in_process(name: str):
+    """A script's runner: each line an a2gs command on session `name`."""
+    def run(words: list[str]) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                rc = main(words + ["--name", name])
+            except SystemExit as e:                 # argparse refusing the line
+                rc = e.code if isinstance(e.code, int) else 2
+        return rc, (out.getvalue() + err.getvalue()).strip()
+    return run
+
+
+def cmd_run(args) -> int:
+    name = args.name or sess.latest()
+    out = Path(args.out or f"target/build/a2gs-run/{Path(args.script).stem}")
+    rc = run_script(in_process(name), Path(args.script), out)
+    print(f"{args.script}: {'ok' if rc == 0 else 'FAILED'}; transcript in {out / 'transcript.txt'}")
+    return rc
+
+
+def state_file(s: Session, name: str) -> Path:
+    """Where MAME keeps a named save state: the session's own sta/ directory."""
+    return s.dir / "sta" / "apple2gs" / f"{name}.sta"
+
+
+def cmd_save(args) -> int:
+    s = _session(args)
+    f = state_file(s, args.state)
+    before = f.stat().st_mtime_ns if f.exists() else None
+    _ok(s.call("save", args.state), "save")
+    if not f.exists() or f.stat().st_mtime_ns == before:
+        raise Fail(f"MAME wrote no save state {f}\n{log_tail(s.dir)}")
+    return 0
+
+
+def cmd_load(args) -> int:
+    s = _session(args)
+    if not state_file(s, args.state).exists():
+        raise Fail(f"no save state {args.state} in session {s.dir.name} ({state_file(s, args.state)})")
+    _ok(s.call("load", args.state), "load")
+    return 0
+
+
+def cmd_ports(args) -> int:
+    print(_ok(_session(args).call("ports"), "ports").payload.decode(), end="")
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="a2gs", description="Drive an emulated Apple IIgs (MAME, the a2nix card).")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -169,6 +296,24 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--raw", action="store_true")
     c = add("log", cmd_log, "the tail of MAME's log")
     c.add_argument("-n", type=int, default=20)
+    c = add("type", cmd_type, "type text (\\r Return, \\t Tab, \\e Esc, \\\\ backslash)")
+    c.add_argument("text")
+    c = add("key", cmd_key, "press keys: Return, Ctrl+OpenApple+Esc, ...")
+    c.add_argument("chords", nargs="+")
+    c = add("text", cmd_text, "the text screen, decoded")
+    c.add_argument("--raw", action="store_true", help="the text page in any mode, rows unstripped")
+    c = add("wait-text", cmd_wait_text, "wait until a regex matches the text screen")
+    c.add_argument("regex")
+    c.add_argument("--timeout", default="60", help="emulated seconds (default 60)")
+    c.add_argument("--wall-cap", help="wall-clock seconds (default 30 + 2 x timeout)")
+    c = add("run", cmd_run, "run an a2gs script")
+    c.add_argument("script")
+    c.add_argument("--out", help="where $OUT and transcript.txt go")
+    c = add("save", cmd_save, "a save state (refused once a program has used the card)")
+    c.add_argument("state")
+    c = add("load", cmd_load, "load a save state")
+    c.add_argument("state")
+    add("ports", cmd_ports, "MAME's input fields, for keys.py")
     return p
 
 

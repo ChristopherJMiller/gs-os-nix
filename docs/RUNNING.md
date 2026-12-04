@@ -169,6 +169,7 @@ message saying the above, and `just a2gs-boot` exits 77 (skipped).
 ```sh
 nix run .#a2gs -- start --window     # a window at real speed; boots to the Finder
 just a2gs-boot                       # headless: boot, read the card's ID, screenshot
+just a2gs-selftest                   # the harness against a live machine
 ```
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated
@@ -182,6 +183,13 @@ after `start` talks to the latest session (`--name` picks another):
 | `a2gs sleep SECONDS` | run that many emulated seconds |
 | `a2gs shot FILE [--raw]` | a screenshot, PNG |
 | `a2gs status` / `log [-n N]` / `stop` | how it was started and its emulated time; MAME's log; stop |
+| `a2gs type TEXT` | type through MAME's natural keyboard: `\r` (or `\n`) is Return, `\t` Tab, `\e` Esc, `\\` a backslash. `a2gs type '{ a = 1; }\r'` |
+| `a2gs key CHORD...` | press keys, in turn: `a2gs key Ctrl+OpenApple+Esc`, `a2gs key Down Down Return`. Names: `Return Esc Tab Delete Space Left Right Up Down Ctrl OpenApple Option Shift Reset`, letters, digits |
+| `a2gs text [--raw]` | the text screen, decoded (40 or 80 columns, MouseText as `░`); in a graphics mode it fails, saying which, unless `--raw` |
+| `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines); `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
+| `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
+| `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
+| `a2gs ports` | MAME's input fields, for `keys.py`'s table |
 
 A session lives in `$A2GS_ROOT/<name>/` (default
 `${XDG_RUNTIME_DIR:-/tmp}/a2gs`): its pid, MAME's log, a writable copy of each
@@ -191,11 +199,36 @@ what Nix built, not from what the last one left. `--keep` reuses them.
 as `/System.Disk/System/Start` in place of the Finder, and `CARD.SLOT` beside
 it; `a2gs start` holds the machine's card slot to that file.
 
+A command that cannot do what it was asked exits 1 and says what it saw: the
+screen, the emulated time, MAME's log when MAME has died. Output goes to
+standard output; failures to standard error.
+
+**Scripts.** `a2gs run` takes a file of commands, one a line, shell-quoted,
+`#` for comments, with no `a2gs` and no `--name`. Besides every command
+above:
+
+- `expect-peek ADDR HEX`: the bytes at ADDR are HEX;
+- `expect-fail COMMAND...`: COMMAND must fail;
+- `sleep SECONDS`, emulated.
+
+`$OUT` is the output directory. The script stops at the first failing line
+and names it. `tools/a2gs/selftest.a2gs` is the example `just a2gs-selftest`
+runs: the banner read as text, the card's ID, the Finder, the Desk
+Accessories menu by keys, a save state brought back, and waits that must fail.
+
+**Save states.** MAME's IIgs saves and loads, but the card's MAME device
+saves none of its state, so `save` refuses ("card used since boot") once
+anything but the harness has touched the card's registers. A state of the
+booted desktop saves (the self-test's `save menu`); a state cannot carry a
+program that has used the card. States belong to their
+session: `start --keep` reuses one.
+
 **Slot 4 must be "Your Card".** The IIgs sends slot 4's I/O to the card only
 when the Control Panel sets the slot to Your Card (bit 4 of `$C02D`); out of
 the box it is the mouse port, and the card's registers read the floating bus.
-`just a2gs-boot` sets the bit itself; [EMULATOR.md](EMULATOR.md) has the
-detail.
+With the card in slot 4, a session starts from battery RAM with that setting
+(`tools/a2gs/bram/`, made with the Control Panel through `a2gs key`);
+[EMULATOR.md](EMULATOR.md) has the detail.
 
 **The trap.** A login that sets `LD_LIBRARY_PATH` (here, to a host `alsa-lib`
 built for a newer glibc) kills MAME at start with `GLIBC_2.43 not found`.

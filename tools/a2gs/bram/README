@@ -1,0 +1,22 @@
+slot4-card.rtc -- the IIgs battery RAM (256 bytes, MAME's nvram/apple2gs/rtc)
+a session with the card in slot 4 starts from (session.py, bram_fixture).
+
+It is MAME 0.289's own default battery RAM with one setting changed, by the
+ROM's Control Panel, driven through a2gs's keys on 2026-12-03: a fresh session
+(--card-slot 4, no fixture), the Finder reached, then
+  key Ctrl+OpenApple+Esc        the Desk Accessories menu
+  key Return                    Control Panel
+  key Down x5, Return           Slots
+  key Down x3, Right            Slot 4: Mouse Port -> Your Card
+  key Return                    save
+and `a2gs stop`, at which MAME writes the battery RAM out. Against the
+default it differs in byte $24 (0 -> 1: slot 4 is Your Card) and the four
+checksum bytes $FC-$FF the ROM keeps over the rest.
+
+Why: the IIgs sends slot 4's I/O ($C0C0-$C0CF) to the card only when the
+slot is Your Card ($C02D bit 4, which the ROM sets from this byte at boot);
+by default it is the mouse port and the card's registers read the floating
+bus (docs/EMULATOR.md). With it, $C02D is $90 from the boot banner on and
+$C0C1 reads the card's ID, $A2.
+
+sha256 05b0b2dab1463f6f91b4fbe50faa8c81dc84c03ea1ba0be491e5a5dfeafbb942

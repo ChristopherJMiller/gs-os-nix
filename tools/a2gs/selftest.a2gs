@@ -1,0 +1,20 @@
+# The harness's self-test on the default machine (`just a2gs-selftest`): the
+# boot banner read as text, the card's ID (slot 4 Your Card, from the battery
+# RAM fixture), the Finder, the Desk Accessories menu by keys, a save state
+# that brings it back, and waits and loads that must fail.
+wait-text "ROM Version" --timeout 20
+shot $OUT/banner.png
+expect-peek 0xE0C0C1 A2
+sleep 100
+shot $OUT/finder.png
+expect-fail text
+key Ctrl+OpenApple+Esc
+wait-text "Control Panel" --timeout 10
+save menu
+key Down Down Return          # Quit: Esc does not leave this menu
+sleep 1
+expect-fail text              # the desktop again, not a text mode
+load menu
+wait-text "Desk Accessories" --timeout 2
+expect-fail load nosuch
+expect-fail wait-text "NO SUCH TEXT" --timeout 2

@@ -71,3 +71,34 @@ def test_disk_copied_writable(tmp_path, monkeypatch):
     copy = s.dir / "disk" / "boot.po"
     assert copy.read_bytes() == src.read_bytes()
     assert stat.S_IMODE(copy.stat().st_mode) == 0o644
+
+
+def test_env_names_card_slot():
+    assert session.mame_env({}, ctl=Path("/c"), card_slot=4)["A2GS_CARD_SLOT"] == "4"
+    assert "A2GS_CARD_SLOT" not in session.mame_env({}, ctl=Path("/c"), card_slot=None)
+
+
+def _start(tmp_path, monkeypatch, card_slot):
+    src = tmp_path / "store" / "boot.po"
+    src.parent.mkdir(exist_ok=True)
+    src.write_bytes(b"\0" * 1024)
+    bram = tmp_path / "bram"
+    bram.mkdir(exist_ok=True)
+    (bram / "slot4-card.rtc").write_bytes(bytes(range(256)))
+    monkeypatch.setenv("A2GS_BRAM_DIR", str(bram))
+    monkeypatch.setenv("A2GS_ROOT", str(tmp_path / "root"))
+    monkeypatch.setenv("A2GS_MAME", shutil.which("true"))
+    monkeypatch.setenv("A2GS_ROMPATH", "/roms")
+    monkeypatch.setenv("A2GS_LUA", "/h.lua")
+    return session.start("t", ram="8M", card_slot=card_slot, disks=[src], window=False,
+                         keep=False, wait_ready=False)
+
+
+def test_bram_with_the_card_in_slot_4(tmp_path, monkeypatch):
+    s = _start(tmp_path, monkeypatch, 4)
+    assert (s.dir / "nvram" / "apple2gs" / "rtc").read_bytes() == bytes(range(256))
+
+
+def test_no_bram_without_the_card(tmp_path, monkeypatch):
+    s = _start(tmp_path, monkeypatch, None)
+    assert not (s.dir / "nvram" / "apple2gs" / "rtc").exists()

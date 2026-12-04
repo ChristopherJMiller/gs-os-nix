@@ -47,13 +47,28 @@ def mame_argv(mame: str, sdir: Path, ram: str, card_slot: int | None, disks: lis
     return argv
 
 
-def mame_env(env: dict[str, str], ctl: Path) -> dict[str, str]:
+def mame_env(env: dict[str, str], ctl: Path, card_slot: int | None = None) -> dict[str, str]:
     """MAME's environment: the caller's, less LD_LIBRARY_PATH (the owner's
     login points it at a host alsa-lib built for a newer glibc, and MAME
-    dies at start: GLIBC_2.43 not found), plus where the commands are."""
-    out = {k: v for k, v in env.items() if k != "LD_LIBRARY_PATH"}
+    dies at start: GLIBC_2.43 not found), plus where the commands are and
+    the card's slot (harness.lua watches its registers)."""
+    out = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "A2GS_CARD_SLOT")}
     out["A2GS_CTL"] = str(ctl)
+    if card_slot is not None:
+        out["A2GS_CARD_SLOT"] = str(card_slot)
     return out
+
+
+def bram_fixture(card_slot: int | None) -> Path | None:
+    """The battery RAM a session starts from: with the card in slot 4, the
+    Control Panel's slot 4 set to Your Card (tools/a2gs/bram/README), or
+    MAME's own defaults (None), where slot 4 is the mouse port and the card's
+    registers read the floating bus (docs/EMULATOR.md)."""
+    if card_slot != 4:
+        return None
+    base = Path(os.environ.get("A2GS_BRAM_DIR") or Path(__file__).resolve().parent.parent / "bram")
+    f = base / "slot4-card.rtc"
+    return f if f.exists() else None
 
 
 def session_dir(name: str) -> Path:
@@ -88,14 +103,21 @@ def start(name: str, ram: str, card_slot: int | None, disks: list[Path], window:
             shutil.copyfile(src, dst)
             dst.chmod(0o644)
         copies.append(dst)
+    bram = bram_fixture(card_slot)
+    rtc = sdir / "nvram" / "apple2gs" / "rtc"
+    if bram and not (keep and rtc.exists()):
+        rtc.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(bram, rtc)
+        rtc.chmod(0o644)
     machine = {"name": name, "ram": ram, "card_slot": card_slot, "window": window,
+               "bram": str(bram) if bram else None,
                "disks": [str(d) for d in disks], "copies": [str(c) for c in copies]}
     (sdir / "machine.json").write_text(json.dumps(machine, indent=1) + "\n")
     argv = mame_argv(os.environ["A2GS_MAME"], sdir, ram, card_slot, copies, window,
                      os.environ["A2GS_ROMPATH"], os.environ["A2GS_LUA"])
     (sdir / "argv").write_text("\n".join(argv) + "\n")
     with open(sdir / "mame.log", "wb") as log:
-        p = subprocess.Popen(argv, env=mame_env(dict(os.environ), sdir / "ctl"), cwd=sdir,
+        p = subprocess.Popen(argv, env=mame_env(dict(os.environ), sdir / "ctl", card_slot), cwd=sdir,
                              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                              start_new_session=True)
     (sdir / "pid").write_text(f"{p.pid}\n")

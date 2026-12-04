@@ -5,6 +5,10 @@
 -- and answers into ctl/rsp.NNNNNN (written as .tmp, then renamed). A
 -- command's arguments are hex-encoded, one a line. A failure is answered
 -- `err`, never left without an answer.
+--
+-- A verb answers at once, or returns a waiter: a function called once a
+-- frame until it says it is done (keys held for some frames, posted text
+-- typed, a save state written). No later command is read until it is.
 
 local ctl = os.getenv("A2GS_CTL")
 if not ctl then
@@ -15,6 +19,7 @@ end
 local machine = manager.machine
 local space = machine.devices[":maincpu"].spaces["program"]
 local next_seq = 1
+local pending = nil            -- { seq = "NNNNNN", waiter = function }
 
 local function unhex(s)
   return (s:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end))
@@ -33,6 +38,34 @@ local function read_cmd(path)
   return verb, args
 end
 
+-- The card's registers, $C0n0-$C0nF, in each bank the IIgs maps I/O into.
+-- A save state cannot hold the card (its MAME device saves no state), so
+-- once a program has touched it, `save` refuses. The harness's own peeks
+-- and pokes do not count.
+local card_used = false
+local harness_access = false
+local taps = {}
+local slot = tonumber(os.getenv("A2GS_CARD_SLOT") or "")
+if slot then
+  local lo = 0xC080 + slot * 16
+  for _, bank in ipairs({ 0x00, 0x01, 0xE0, 0xE1 }) do
+    local a = bank * 0x10000 + lo
+    local function used() if not harness_access then card_used = true end end
+    taps[#taps + 1] = space:install_read_tap(a, a + 15, "a2gs-card-r" .. bank,
+      function(offset, data, mask) used() end)
+    taps[#taps + 1] = space:install_write_tap(a, a + 15, "a2gs-card-w" .. bank,
+      function(offset, data, mask) used() end)
+  end
+end
+
+local function after_frames(n, body)
+  return function()
+    n = n - 1
+    if n > 0 then return false end
+    return true, true, body or ""
+  end
+end
+
 local verbs = {}
 
 function verbs.time()
@@ -43,14 +76,18 @@ function verbs.peek(args)
   local addr, n = tonumber(args[1], 16), tonumber(args[2])
   if not addr or not n or n < 1 or n > 65536 then error("peek wants ADDR LEN") end
   local out = {}
+  harness_access = true
   for i = 0, n - 1 do out[#out + 1] = string.format("%02X", space:read_u8(addr + i)) end
+  harness_access = false
   return table.concat(out)
 end
 
 function verbs.poke(args)
   local addr, bytes = tonumber(args[1], 16), unhex(args[2])
   if not addr then error("poke wants ADDR HEX") end
+  harness_access = true
   for i = 1, #bytes do space:write_u8(addr + i - 1, bytes:byte(i)) end
+  harness_access = false
   return ""
 end
 
@@ -62,6 +99,90 @@ end
 function verbs.quit()
   machine:exit()
   return ""
+end
+
+-- The text pages (main $E00400, aux $E10400, 1,024 bytes each), then the
+-- switches TEXT $C01A, 80COL $C01F, ALTCHAR $C01E, PAGE2 $C01C, NEWVIDEO $C029.
+function verbs.screen()
+  local out = {}
+  harness_access = true
+  for _, base in ipairs({ 0xE00400, 0xE10400 }) do
+    for i = 0, 1023 do out[#out + 1] = string.char(space:read_u8(base + i)) end
+  end
+  for _, a in ipairs({ 0xE0C01A, 0xE0C01F, 0xE0C01E, 0xE0C01C, 0xE0C029 }) do
+    out[#out + 1] = string.char(space:read_u8(a))
+  end
+  harness_access = false
+  return table.concat(out)
+end
+
+-- Text through MAME's natural keyboard; answered once it is all typed.
+function verbs.post(args)
+  local nk = machine.natkeyboard
+  nk:post(args[1])
+  local settle = 3
+  return function()
+    if nk.is_posting then return false end
+    settle = settle - 1
+    if settle > 0 then return false end
+    return true, true, ""
+  end
+end
+
+local function field_of(name)
+  local tag, fname = name:match("^([^\t]+)\t(.+)$")
+  local port = tag and machine.ioport.ports[tag]
+  local field = port and port.fields[fname]
+  if not field then error("no input field " .. name:gsub("\t", " ")) end
+  return field
+end
+
+-- press FRAMES FIELD...: press the fields in order, STAGGER frames apart (a
+-- chord's modifiers must be down before its key: with all three of
+-- Ctrl+OpenApple+Esc in one frame the IIgs saw Esc alone), hold them FRAMES
+-- frames more, release them, and answer 8 frames later, so the next key
+-- is a new press.
+local STAGGER = 2
+function verbs.press(args)
+  local frames = tonumber(args[1])
+  if not frames or frames < 1 or #args < 2 then error("press wants FRAMES FIELD...") end
+  local fields = {}
+  for i = 2, #args do fields[#fields + 1] = field_of(args[i]) end
+  local frame, down = 0, 0
+  local release_at = (#fields - 1) * STAGGER + frames
+  return function()
+    while down < #fields and frame >= down * STAGGER do
+      down = down + 1
+      fields[down]:set_value(1)
+    end
+    frame = frame + 1
+    if frame == release_at then
+      for _, f in ipairs(fields) do f:clear_value() end
+    end
+    if frame < release_at + 8 then return false end
+    return true, true, ""
+  end
+end
+
+function verbs.ports()
+  local out = {}
+  for tag, port in pairs(machine.ioport.ports) do
+    for name, _ in pairs(port.fields) do out[#out + 1] = tag .. "\t" .. name end
+  end
+  table.sort(out)
+  return "# MAME " .. emu.app_version() .. "\n" .. table.concat(out, "\n") .. "\n"
+end
+
+function verbs.save(args)
+  if card_used then error("card used since boot") end
+  machine:save(args[1])
+  return after_frames(3)
+end
+
+function verbs.load(args)
+  machine:load(args[1])
+  card_used = false
+  return after_frames(3)
 end
 
 local function answer(seq, ok, body)
@@ -78,6 +199,18 @@ local function answer(seq, ok, body)
 end
 
 local function poll()
+  if pending then
+    local okw, done, ok, body = pcall(pending.waiter)
+    if not okw then
+      answer(pending.seq, false, done)
+      pending = nil
+    elseif done then
+      answer(pending.seq, ok, body)
+      pending = nil
+    else
+      return
+    end
+  end
   local seq = string.format("%06d", next_seq)
   local path = string.format("%s/cmd.%s", ctl, seq)
   local verb, args = read_cmd(path)
@@ -90,7 +223,11 @@ local function poll()
     return
   end
   local ok, body = pcall(fn, args)
-  answer(seq, ok, body)
+  if ok and type(body) == "function" then
+    pending = { seq = seq, waiter = body }
+  else
+    answer(seq, ok, body)
+  end
 end
 
 a2gs_frame_sub = emu.add_machine_frame_notifier(poll)
