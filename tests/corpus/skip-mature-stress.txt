@@ -18,3 +18,7 @@ fixtures/eval-okay-long-genlist-map
 # eval-okay-long-concatmap-small and -catattrs-small run here (155 s, 165 s
 # and 124 s).
 fixtures/eval-okay-long-filter-partition
+# 15,000 elements sorted three times: past 600 s (2026-12-03).
+# eval-okay-long-sort-small, -random-small and -records-small run here, at
+# 520 (-random-small 321 s, -records-small 325 s).
+fixtures/eval-okay-long-sort

@@ -12,3 +12,9 @@ fixtures/eval-okay-long-genlist-map
 # eval-okay-long-concatmap-small and -catattrs-small run here (128M, 55M and 65M
 # cycles at GC period 1).
 fixtures/eval-okay-long-filter-partition
+# 15,000 elements sorted (two runs merged through the whole buffer), then
+# sorted again by a throwing comparator and by no order: 1.53G cycles plain,
+# past the 2.5G budget at GC period 1, 2 and 3 (2026-12-03).
+# eval-okay-long-sort-small, -random-small and -records-small run here (520
+# elements each: 28M, 72M and 53M cycles plain).
+fixtures/eval-okay-long-sort

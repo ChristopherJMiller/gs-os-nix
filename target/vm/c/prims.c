@@ -1144,24 +1144,67 @@ static void prim_genericclosure(void)
  *   USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
  * The range is value-stack slots, and the working buffer the n slots after
- * them: the comparator runs bytecode, which may collect, and the stack is a
- * root that never moves. fk is the comparator's rstack slot -- a parameter,
- * not a static, as a comparator may itself sort. */
+ * them, where 2n + 8 fit the stack: the comparator runs bytecode, which may
+ * collect, and the stack is a root that never moves. Past that (sort_long,
+ * HEAP.md "Long lists") a slot is SORT_DATA + i, element i of the data list
+ * in rstack[fk + 1], or SORT_BUF + i, element i of the buffer in
+ * rstack[fk + 2], both n long (n < 16K: i fits below bit 14), each list
+ * re-read from the root stack at every access. fk is the comparator's rstack
+ * slot -- a parameter, not a static, as a comparator may itself sort. */
+#define SORT_DATA 0x8000U
+#define SORT_BUF  0xC000U
+#define SORT_GET(fk, x)  (((x) & SORT_DATA) ? sort_lget(fk, x) : vstack[x])
+
+static obj_t *sort_lget(uint16_t fk, uint16_t x)   /* one element off the card when mature, no view */
+{
+    return list_elem(rstack[fk + 1 + ((x & 0x4000U) != 0)], x & 0x3FFFU, LIST_READ_MIN);
+}
+
+/* Through the barrier: either list may have been promoted, and what goes in
+ * may be younger (an element forced after). */
+static void sort_lset(uint16_t fk, uint16_t x, obj_t *v)
+{
+    list_put(fk + 1 + ((x & 0x4000U) != 0), x & 0x3FFFU, v);
+}
+
 static int sort_less(uint16_t fk, uint16_t x, uint16_t y)   /* comp(*x, *y) */
 {
     obj_t *v, *vo;
-    call_with(rstack[fk], vstack[x]);
-    push(vstack[y]);
+    call_with(rstack[fk], SORT_GET(fk, x));
+    push(SORT_GET(fk, y));
     do_call();
     v = force_pop_as(T_BOOL, &vo);
     return BOOLVAL(v);
 }
 
-static void sort_swap(uint16_t x, uint16_t y)
+static void sort_swap(uint16_t fk, uint16_t x, uint16_t y)
 {
-    obj_t *t = vstack[x];
+    obj_t *t;
+    if (x & SORT_DATA) {                        /* x's element on the stack: a store may collect */
+        push(sort_lget(fk, x));
+        sort_lset(fk, x, sort_lget(fk, y));
+        sort_lset(fk, y, pop());
+        return;
+    }
+    t = vstack[x];
     vstack[x] = vstack[y];
     vstack[y] = t;
+}
+
+/* sort_merge in the lists: the same comparisons in the same order */
+static void sort_merge_long(uint16_t fk, uint16_t begin, uint16_t middle, uint16_t end)
+{
+    uint16_t wl = SORT_BUF, wm = SORT_BUF + (middle - begin), wr = wm, we = SORT_BUF + (end - begin), out = begin;
+    for (; wl != we; ++wl, ++out) sort_lset(fk, wl, sort_lget(fk, out));
+    wl = SORT_BUF;
+    out = begin;
+    while (wl != wm && wr != we) {
+        if (!sort_less(fk, wr, wl)) sort_lset(fk, out, sort_lget(fk, wl++));
+        else                        sort_lset(fk, out, sort_lget(fk, wr++));
+        ++out;
+    }
+    for (; wl != wm; ++wl, ++out) sort_lset(fk, out, sort_lget(fk, wl));
+    for (; wr != we; ++wr, ++out) sort_lset(fk, out, sort_lget(fk, wr));
 }
 
 /* [begin, middle) and [middle, end) are sorted: merge them through the
@@ -1169,6 +1212,7 @@ static void sort_swap(uint16_t x, uint16_t y)
 static void sort_merge(uint16_t fk, uint16_t begin, uint16_t middle, uint16_t end, uint16_t wb)
 {
     uint16_t wl = wb, wm = wb + (middle - begin), wr = wm, we = wb + (end - begin), out = begin;
+    if (begin & SORT_DATA) { sort_merge_long(fk, begin, middle, end); return; }
     memcpy(&vstack[wb], &vstack[begin], 4 * (end - begin));
     while (wl != wm && wr != we)
         vstack[out++] = !sort_less(fk, wr, wl) ? vstack[wl++] : vstack[wr++];
@@ -1182,7 +1226,7 @@ static void sort_insertion(uint16_t fk, uint16_t begin, uint16_t end)
     if (begin == end) return;
     for (cur = begin + 1; cur != end; ++cur)
         for (ip = cur; ip != begin && sort_less(fk, ip, ip - 1); --ip)
-            sort_swap(ip, ip - 1);
+            sort_swap(fk, ip, ip - 1);
 }
 
 /* The maximal i <= end with [begin, i) strictly decreasing (weak = 0), or
@@ -1227,7 +1271,7 @@ static void sort_peek(uint16_t fk, uint16_t wb, uint16_t begin, uint16_t end, ui
     } else {
         i = sort_suffix(fk, lre, middle, 0);
         j = sort_prefix(fk, middle - 1, rrb, 0);
-        for (x = i, y = j; x + 1 < y; ++x, --y) sort_swap(x, y - 1);   /* std::reverse(i, j) */
+        for (x = i, y = j; x + 1 < y; ++x, --y) sort_swap(fk, x, y - 1);   /* std::reverse(i, j) */
     }
     if (i == begin && j == end) return;         /* a single run */
     if (middle - i < j - middle) {
@@ -1241,19 +1285,41 @@ static void sort_peek(uint16_t fk, uint16_t wb, uint16_t begin, uint16_t end, ui
     }
 }
 
+/* sort past the value stack: rstack[b] the list, b + 1 f. The data list
+ * (b + 2) takes the elements as they are forced; the buffer (b + 3) is
+ * allocated after, so its reserve may promote the data. The answer is the
+ * data list, n long. */
+static void sort_long(uint16_t b, uint16_t n)
+{
+    uint16_t i;
+    obj_t *r;
+    buffer_push(n);                             /* b + 2: the data */
+    for (i = 0; i < n; ++i) {
+        push(RELEM(b, i, n));
+        force_top();
+        list_put(b + 2, i, pop());
+        windows_maybe();                        /* no view held: each forced element's would fill the ring */
+    }
+    buffer_push(n);                             /* b + 3: the working buffer */
+    sort_peek(b + 1, SORT_BUF, SORT_DATA, SORT_DATA + n, SORT_DATA, SORT_DATA + n);
+    r = rstack[b + 2];
+    rsp = b;
+    push(r);
+}
+
 /* sort f list: the list forced; if it is empty, that is the answer and f is
  * never forced. Otherwise f (a function), then each element, in order, as
- * Nix does, and peeksort. */
+ * Nix does, and peeksort: on the value stack where 2n + 8 slots fit, else in
+ * two lists (sort_long). */
 static void prim_sort(void)
 {
     uint16_t b = rsp, n, i, at;
-    obj_t *lo, *l = force_pop_as(T_LIST, &lo);
-    n = AUX16(l);
+    obj_t *lo = force_pop_list(&n);
     if (n == 0) { --vsp; push(lo); return; }
     rpush(lo);
     force_function_slot(1);
     rpush(pop());                               /* b+1: f */
-    if ((uint16_t)(VSTACK_N - vsp) < 2 * n + 8) nomem();
+    if ((uint16_t)(VSTACK_N - vsp) < 2 * n + 8) { sort_long(b, n); return; }
     at = vsp;
     for (i = 0; i < n; ++i) { push(RELEM(b, i, n)); force_top(); }
     for (i = 0; i < n; ++i) push(0);            /* the working buffer: n slots */

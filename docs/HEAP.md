@@ -742,6 +742,53 @@ bus accesses a run (the bench, at `card_find`) and 4 bytes of bank 0
   (65,456 bytes of 65,536). Measured: the benchmarks 1,707 cycles
   faster in all (208,980,877), all of it in `recursion`, whose `filter` of 300
   takes the stack's path; bank 0 unchanged.
+- **`sort` with a list for its buffer** (2026-12-03). Where `2n + 8` slots
+  fit the value stack, peeksort runs there as before. Past that (506
+  elements at the top level), `sort_long` (`prims.c`) builds two lists,
+  rooted beside the comparator:
+  - the data list, which the force loop fills element by element through
+    `list_put`, turning the ring over between elements;
+  - then the working buffer, whose reserve may promote the data list.
+
+  Peeksort addresses both as slot numbers: `SORT_DATA + i` and
+  `SORT_BUF + i` (bits 15 and 14), against plain value-stack indices.
+  `sort_less`, `sort_swap` and `sort_merge` test that bit, and a list slot
+  is read with `list_elem` and written with `list_put`: one element of a
+  mature list of any length, with no view (`LIST_READ_MIN` moved to `vm.h`
+  for it), through the barrier. The comparisons, and their order, are
+  peeksort's as before. The answer is the data list itself.
+
+  Fixtures:
+  - `eval-okay-long-sort` sorts 15,000 elements in two ascending runs,
+    merged through the whole buffer (1.53G cycles plain). A pseudo-random
+    15,000 makes ~190,000 comparisons, ~3G cycles, past a2min's budget.
+    The same fixture has a throw from the comparator, caught, a comparator
+    that is no order, 600 records sorted stably, and a sort of 300 inside a
+    `filter` whose staging leaves it too little stack.
+  - `-small`, `-random-small` (every branch of peeksort) and
+    `-records-small` (each record younger than the promoted data list, so
+    the force loop's stores need the barrier) run at 520.
+  - `-young` (630) is for the barrier in peeksort's own stores, which no
+    stress mode can reach: each collects within the first comparison,
+    promoting everything before a young element moves. Plain, a first
+    record that allocates 130 KB promotes the data list. Then each later
+    record is two remembered stores, so a full remembered set collects
+    every 128 records and leaves the last 117 young. The merge moves them
+    into old, unremembered slots, and collections after the sort run
+    before the answer is read. Without the barrier: `E_TYPE`. Plain, it
+    takes 23M cycles; under mature stress, 105M.
+    Plain, they take 28M, 72M and 53M cycles; under mature stress
+    `-random-small` takes 321 s and `-records-small` 325 s. The full size
+    is past the budget at GC periods 1-3 and past 600 s under mature
+    stress, so it is skipped there.
+  - `eval-okay-long-list-ring` gains a sort of its 3,204 mature sublists:
+    the force loop views each before any bytecode runs.
+
+  Measured:
+  - `recursion` is 7,779 cycles slower (+0.017%; 208,988,656 in all), all
+    of it the small path's tests of the slot's bit: a build without them
+    measures 21 cycles under the recorded count.
+  - Bank 0 is unchanged, and the `prims` segment is 49,583 bytes.
 
 **Step 2: lists past the nursery (to 65,535 elements).**
 

@@ -255,6 +255,11 @@ fixtures/eval-okay-long-list-readers
 fixtures/eval-okay-long-list-result
 fixtures/eval-okay-long-list-ring
 fixtures/eval-okay-long-list-walks
+fixtures/eval-okay-long-sort
+fixtures/eval-okay-long-sort-random-small
+fixtures/eval-okay-long-sort-records-small
+fixtures/eval-okay-long-sort-small
+fixtures/eval-okay-long-sort-young
 fixtures/eval-okay-mature-collection
 fixtures/eval-okay-misc-builtins
 fixtures/eval-okay-mutual-recursion

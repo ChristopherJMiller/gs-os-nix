@@ -382,6 +382,7 @@ void    list_put(uint16_t r, uint16_t i, obj_t *v);  /* element i of the list in
  * already a value -- most of the time (VM.md "Speed") */
 #define FORCE_TOP()     do { uint8_t ft_ = OBJ_TAG(peek()); if (NEEDS_FORCE(ft_)) force_top(); } while (0)
 #define FORCE_SLOT2()   do { uint8_t ft_ = OBJ_TAG(vstack[vsp - 2]); if (NEEDS_FORCE(ft_)) force_slot(2); } while (0)
+#define LIST_READ_MIN 64                  /* list_elem: a mature list this long or longer is read an element at a time */
 obj_t *list_elem(obj_t *l, uint16_t i, uint16_t count);   /* element i; reads one element of a long mature list */
 void   windows_invalidate(obj_t *p); /* after a write to the mature object p */
 /* The ring turns over only at a bytecode boundary, where no view is live. The

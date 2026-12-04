@@ -296,8 +296,9 @@ uint8_t obj_tag(obj_t *p)
  * every slot collision evicts it while the primop loop calls back into Nix:
  * 176 KB of the program's 238 KB of card reads were one 4 KB list. Short lists
  * are still copied, since a copy of a few words costs about what one element
- * read does and then serves the next iterations for nothing. */
-#define LIST_READ_MIN 64
+ * read does and then serves the next iterations for nothing. A count of
+ * LIST_READ_MIN or more (vm.h) reads one element of a mature list of any
+ * length without a view: sort_long passes it for its two lists. */
 obj_t *list_elem(obj_t *l, uint16_t i, uint16_t count)
 {
     uint16_t h, k;
