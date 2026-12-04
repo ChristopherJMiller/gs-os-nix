@@ -19,6 +19,17 @@
           verilatedCard = self'.verilated-card;
           cardSrc = ./mame;
         };
+        # The emulated IIgs (docs/RUNNING.md, Route 3): Apple's ROM, added to
+        # the store by hand (requireFile; D13), GS/OS 6.0.4's boot disk, the
+        # disks built from it, and the harness that drives MAME.
+        apple2gs-roms = self'.callPackage ./nix/pkgs/apple2gs-roms.nix { };
+        gsos-604 = self'.callPackage ./nix/pkgs/gsos-604.nix { };
+        mkA2gsDisk = self'.callPackage ./nix/lib/mkA2gsDisk.nix { };
+        a2gs-disk-finder = self'.mkA2gsDisk { name = "finder"; };
+        a2gs = self'.callPackage ./nix/pkgs/a2gs.nix {
+          disk = self'.a2gs-disk-finder;
+          src = ./tools/a2gs;
+        };
         # Host-side, test-only fixture generator (D7, D16).
         nbc = self'.callPackage ./nix/pkgs/nbc.nix { };
         # The C toolchain (D18, docs/TOOLCHAIN.md): ORCA/C's official release,
@@ -42,9 +53,12 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system:
         let pkgs = import nixpkgs {
           inherit system;
-          # ORCA/C's licence permits use but not redistribution (nix/pkgs/orcac.nix);
-          # it is the one unfree package here, named explicitly.
-          config.allowUnfreePredicate = p: nixpkgs.lib.getName p == "orcac";
+          # ORCA/C's licence permits use but not redistribution (nix/pkgs/orcac.nix),
+          # and Apple's IIgs ROM is copyrighted, added by hand (requireFile marks
+          # it unfree; nix/pkgs/apple2gs-roms.nix). The two unfree packages here,
+          # named explicitly.
+          config.allowUnfreePredicate = p:
+            builtins.elem (nixpkgs.lib.getName p) [ "orcac" "apple2gs.zip" ];
         };
         in f {
           inherit system pkgs;
@@ -121,6 +135,19 @@
       });
 
       checks = forAll ({ pkgs, ours, ... }: {
+
+        # --- The emulated IIgs (docs/RUNNING.md, Route 3) ------------------------
+
+        # The harness's own tests that need no ROM: the command channel, MAME's
+        # command line and environment, the session's disk copies. What needs the
+        # ROM runs from the justfile and is skipped (77) without it.
+        a2gs-unit = pkgs.runCommand "check-a2gs-unit"
+          { nativeBuildInputs = [ (pkgs.python313.withPackages (ps: [ ps.pytest ps.pillow ])) ]; }
+          ''
+            cp -r ${./tools/a2gs} a2gs
+            chmod -R +w a2gs
+            python3 -m pytest -q -p no:cacheprovider a2gs/tests | tee $out
+          '';
 
         # --- L4: bytecode VM ---------------------------------------------------
 
@@ -799,6 +826,9 @@
         # The RTL Verilated into a static library MAME links, and MAME with the card
         # registered as an Apple IIgs slot option (long one-off build, then cached).
         inherit (ours) verilated-card mame-a2nix;
+        # The emulated IIgs (docs/RUNNING.md, Route 3). apple2gs-roms and a2gs
+        # need the ROM in the store: nix/pkgs/apple2gs-roms.nix says how.
+        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs;
         # The test-only fixture generator (D7/D16): `nix run .#nbc -- in.nix -o out.nbc`.
         inherit (ours) nbc;
         # The C toolchain (D18): ORCA/C's release, the harness, and the wrapper
@@ -809,7 +839,12 @@
         default = ours.verilated-card;
       } // (hw { inherit pkgs self; }).packages);
 
-      apps = forAll ({ pkgs, system, ... }: {
+      apps = forAll ({ pkgs, system, ours, ... }: {
+        # Drive the emulated IIgs: `nix run .#a2gs -- start --window`.
+        a2gs = {
+          type = "app";
+          program = "${ours.a2gs}/bin/a2gs";
+        };
         # Regenerate tests/vectors/l1.txt from the real nix on this host. Run this
         # (not the check) when adding store-path cases.
         gen-vectors = {

@@ -40,22 +40,37 @@ Two consequences to keep:
   ignored). Check what Byte Works permits for linked runtimes before
   publishing one.
 
-## Apple IIgs ROMs: user-supplied, explicitly
+## Apple IIgs ROMs: user-supplied, pinned, added by hand
 
 Copyrighted, and not redistributable. This repository neither ships them nor
-says where to find them. Only the optional MAME route (RUNNING.md, Route 1)
-needs them, and you give their directory as `ROMPATH`. There is no default,
-and without it the check skips (exit 77). Dump your own, or use a set you
-have. RUNNING.md "ROMs" lists the four files and their CRCs, which MAME
-verifies (`mame -rompath <dir> -verifyroms apple2gs`). Nothing the gates need
-is ROM-dependent: M2 runs on a2min, which needs no ROM at all (D13).
+says where to find them. The emulated IIgs (RUNNING.md, Route 3) takes them
+from the Nix store, pinned by hash (`nix/pkgs/apple2gs-roms.nix`,
+`requireFile`): you add your copy once with `nix-store --add-fixed sha256
+apple2gs.zip`. The older MAME routes (1 and 2) take their directory as
+`ROMPATH`. Without them each skips (exit 77). Dump your own, or use a set you
+have. Nothing the gates need is ROM-dependent: M2 runs on a2min, which needs
+no ROM at all (D13).
 
-## GS/OS System 6.0.1 (L7, not yet used)
+| | |
+|---|---|
+| File | `apple2gs.zip`, MAME 0.289's `apple2gs` set |
+| Hash (flat file) | `sha256-lvd8n89yhUQt+83apP0ReYIBNr3mXo3uy01B2j2qVX8=` |
+| Contents (CRC32) | `341-0728` `8d410067`, `341-0748` `18190283`, `341s0632-2.bin` `e1c11fb0`, `344s0047.bin` `2d541944` (RUNNING.md "ROMs") |
+| Location | none given (D13) |
 
-Apple made System 6.0.1 a free download. It is for booting Route 2
-(RUNNING.md) and for the file-system layer (L7). Nothing fetches it yet.
-Search terms: `Apple IIgs System 6.0.1`, `GS/OS 6.0.1`, `System 6.0.1 Install
-disk`.
+## GS/OS System 6.0.4: the emulated IIgs's boot disk (free, fetched)
+
+Apple's System 6.0.1 was a free download; 6.0.4 (2016) is the community
+release built on it, published as free disk images. Route 3 (RUNNING.md)
+boots its `System.Disk.po` (800 KB, ProDOS order), copied and edited by
+`mkA2gsDisk` (`nix/lib/mkA2gsDisk.nix`), never vendored.
+
+| | |
+|---|---|
+| Disk image | <https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/gs/os/gsos/Apple_IIGS_System_6.0.4/PO%20Disk%20Images/System.Disk.po> |
+| Hash (flat file) | `sha256-SW+NgNUk3tQjmOeyT2JpShVi1Lvl2TPqy/OR86JrWZo=` |
+| MD5 | `a2af21d0640abfc5f5919dce4299a104`, as the release's own `MD5.txt` |
+| Search terms | `Apple IIGS System 6.0.4`, `System.Disk.po`, `GS/OS 6.0.4`, `ftp.apple.asimov.net images/gs/os/gsos` |
 
 ## Disk-image tools (free, fetched)
 

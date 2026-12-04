@@ -41,10 +41,13 @@ nix develop          # verilator, cocotb, yosys, nextpnr, trellis, cc65, mame
 nix develop .#hw     # KiCad 10, SKiDL, Freerouting: the board itself (hw/README.md)
 nix flake check      # cocotb suites, lint, synth smoke, conformance scoreboard, hw-* gates
 just repl            # type Nix at the VM: each line compiled, run and printed by it, on a2min
+nix run .#a2gs -- start --window   # a whole IIgs: GS/OS 6.0.4 and the card in MAME (needs the ROM, below)
 ```
 
-`apple2gs` ROMs are not redistributable and must be supplied by you, explicitly, as
-`ROMPATH` (docs/RUNNING.md "ROMs"); MAME-dependent checks skip without them. Nothing
+`apple2gs` ROMs are not redistributable and must be supplied by you: added to the
+Nix store once by hand for the emulated IIgs (`nix-store --add-fixed sha256
+apple2gs.zip`; docs/RUNNING.md, Route 3), or given as `ROMPATH` for the older MAME
+routes (docs/RUNNING.md "ROMs"). MAME-dependent checks skip without them. Nothing
 the gates need is ROM-dependent.
 
 ## Licence

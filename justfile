@@ -439,6 +439,22 @@ mame-slots:
     ./result/bin/mame -listslots apple2gs 2>/dev/null | grep -i -A1 a2nix \
       || echo "a2nix not listed -- check the injection in nix/pkgs/mame-a2nix.nix"
 
+# --- The emulated IIgs (docs/RUNNING.md, Route 3) ----------------------------
+
+# Drive the emulated IIgs: `just a2gs start --window`, `just a2gs shot x.png`.
+# Needs the ROM in the store (nix/pkgs/apple2gs-roms.nix says how).
+a2gs *args:
+    nix run .#a2gs -- {{args}}
+
+# The harness's tests that need no ROM (also checks.a2gs-unit).
+a2gs-unit:
+    python3 -m pytest -q -p no:cacheprovider tools/a2gs/tests
+
+# Boot GS/OS to the Finder with the card in slot 4, read the card's ID and take
+# a screenshot. Exits 77 (skipped) without the ROM.
+a2gs-boot:
+    ./scripts/a2gs-boot.sh
+
 # --- FPGA --------------------------------------------------------------------
 
 # Synthesis smoke test for ECP5 (see DECISIONS.md D10 for why not ice40).

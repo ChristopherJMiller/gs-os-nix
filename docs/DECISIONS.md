@@ -210,6 +210,15 @@ MAME stays as the **higher-fidelity confirmation** (`just m2-mame`) for anyone w
 complete romset: real slot timing, real GS/OS, the genuine FPI clock stretch. The work
 on `mame/a2nix.cpp` is not wasted — it is simply no longer load-bearing for the gate.
 
+**Amended 2026-12-03: the ROM by `requireFile`.** The emulated IIgs
+(RUNNING.md, Route 3) needs the ROM on every run, so it is now a Nix input:
+`nix/pkgs/apple2gs-roms.nix` pins `apple2gs.zip` by its SHA-256 with
+`requireFile`, and its owner adds a copy to the store by hand, once (`nix-store
+--add-fixed sha256 apple2gs.zip`). The repository still neither ships the ROM
+nor says where one is (Chris, 2026-12-03). Nothing that needs it is in `nix
+flake check`: the gate stays a2min's, and every ROM-dependent recipe skips (77)
+without it. Routes 1 and 2 keep `ROMPATH`.
+
 ---
 
 ## D12 — Tree-PLRU, not true LRU

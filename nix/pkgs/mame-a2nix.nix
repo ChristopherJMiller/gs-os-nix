@@ -18,6 +18,25 @@
 mame.overrideAttrs (old: {
   pname = "mame-a2nix";
 
+  # Only the Apple IIgs (Chris, 2026-12-03): MAME's makedep follows
+  # apple2gs.cpp's includes to the CPUs, buses and devices it needs -- the
+  # a2bus slot cards, ours among them -- and compiles those, not every machine
+  # MAME emulates. The full build took hours and ran again on every change to
+  # the RTL, which the Verilated card compiles in. The binary is still `mame`,
+  # and runs only apple2gs and its clones, all this project uses it for. No
+  # tools (chdman, imgtool, ...): they compile every disk format, and none is
+  # used here.
+  makeFlags = (lib.filter (f: f != "TOOLS=1") old.makeFlags)
+    ++ [ "SOURCES=src/mame/apple/apple2gs.cpp" ];
+
+  installPhase = ''
+    runHook preInstall
+    install -Dm755 mame -t $out/bin
+    mkdir -p $out/opt/mame $tools
+    cp -ar {plugins,hash} $out/opt/mame
+    runHook postInstall
+  '';
+
   postPatch = (old.postPatch or "") + ''
     echo "--- injecting a2nix card into MAME ---"
 

@@ -1,12 +1,14 @@
 # Running 65816 code against the card
 
-Three routes, for three different jobs. All need `nix develop`.
+Four routes, for four different jobs. Routes 0-2 need `nix develop`; route 3
+needs only Nix and Apple's ROM.
 
 | Route | Command | ROMs? | Job |
 |---|---|---|---|
 | **0. Minimal harness** | `just m2` | **no** | The gating M2 check. Real binary, real RTL, no OS |
 | 1. MAME debugger | `just m2-mame` | yes | Higher-fidelity confirmation |
 | 2. ProDOS disk | `just disk` | yes | Interactive, and the route for L4+ |
+| 3. GS/OS in MAME | `just a2gs start --window` | yes, by hand once | A whole IIgs: GS/OS 6.0.4, the card, a harness an agent can drive |
 
 On route 0 the VM can be typed at, too: `just repl` (`a2min --repl`) reads
 lines from standard input as GS/OS's console, and the VM compiles, runs and
@@ -132,12 +134,81 @@ from L4 onward when there is an actual Nix binary to ship rather than a 400-byte
 The image holds no system files, so it is not bootable by itself. Either add
 ProDOS/GS-OS yourself, or attach it alongside a system disk you already have.
 
+## Route 3 — GS/OS in MAME (the whole machine)
+
+An emulated Apple IIgs, built by Nix: MAME 0.289 with the card compiled in
+(`.#mame-a2nix`), Apple's ROM, GS/OS 6.0.4's boot disk, and `a2gs`, the
+harness that starts the machine and reads and drives it from the command line
+([EMULATOR.md](EMULATOR.md) records what it has taught us). The design is
+[the emulated IIgs](superpowers/specs/2026-12-03-emulated-iigs-design.md).
+
+**What it needs.**
+
+- Apple's ROM, `apple2gs.zip`, which you supply (see "ROMs" below): the one
+  manual step, once.
+- MAME's first build: about 11 minutes, run alone. `.#mame-a2nix` builds only
+  the IIgs (`SOURCES=src/mame/apple/apple2gs.cpp`) with the card compiled in,
+  and builds again after any change to the RTL. After that it comes from the
+  store.
+- About 1 GB of disk for MAME and its closure; each session copies its 800 KB
+  boot disk.
+
+**The one manual step.** Nix pins the ROM by its hash
+(`nix/pkgs/apple2gs-roms.nix`, `requireFile`), so with your copy at hand:
+
+```sh
+nix-store --add-fixed sha256 apple2gs.zip
+```
+
+Keep the file: `nix-collect-garbage` can drop the store copy, and the same
+command adds it back. Until it is there, `nix build .#a2gs` stops with a
+message saying the above, and `just a2gs-boot` exits 77 (skipped).
+
+**Running it.**
+
+```sh
+nix run .#a2gs -- start --window     # a window at real speed; boots to the Finder
+just a2gs-boot                       # headless: boot, read the card's ID, screenshot
+```
+
+Headless (the default) runs unthrottled, about 10x real time: 100 emulated
+seconds, enough to boot to the Finder, take about 11 seconds. Every command
+after `start` talks to the latest session (`--name` picks another):
+
+| Command | Does |
+|---|---|
+| `a2gs start [--ram 8M] [--card-slot S \| --no-card] [--disk D]... [--window] [--keep]` | start a machine; the first disk in `flop3` (3.5"), a second in `flop4` |
+| `a2gs peek ADDR [LEN]` / `poke ADDR HEX` | read or write memory, 24-bit addresses (`0xE0C0C1`) |
+| `a2gs sleep SECONDS` | run that many emulated seconds |
+| `a2gs shot FILE [--raw]` | a screenshot, PNG |
+| `a2gs status` / `log [-n N]` / `stop` | how it was started and its emulated time; MAME's log; stop |
+
+A session lives in `$A2GS_ROOT/<name>/` (default
+`${XDG_RUNTIME_DIR:-/tmp}/a2gs`): its pid, MAME's log, a writable copy of each
+disk, and MAME's `nvram`/`cfg`/`snap` directories, so each session starts from
+what Nix built, not from what the last one left. `--keep` reuses them.
+`mkA2gsDisk` (`nix/lib/mkA2gsDisk.nix`) builds a boot disk with our program
+as `/System.Disk/System/Start` in place of the Finder, and `CARD.SLOT` beside
+it; `a2gs start` holds the machine's card slot to that file.
+
+**Slot 4 must be "Your Card".** The IIgs sends slot 4's I/O to the card only
+when the Control Panel sets the slot to Your Card (bit 4 of `$C02D`); out of
+the box it is the mouse port, and the card's registers read the floating bus.
+`just a2gs-boot` sets the bit itself; [EMULATOR.md](EMULATOR.md) has the
+detail.
+
+**The trap.** A login that sets `LD_LIBRARY_PATH` (here, to a host `alsa-lib`
+built for a newer glibc) kills MAME at start with `GLIBC_2.43 not found`.
+`a2gs` starts MAME with `LD_LIBRARY_PATH` unset; anything else that runs
+`mame` should too (`env -u LD_LIBRARY_PATH`).
+
 ## ROMs
 
 The `apple2gs` ROM is copyrighted and not redistributable, so it is **user-supplied**:
 this repository neither ships one nor says where to find one. Dump your own, or use a
-set you already have, and give its directory **explicitly** as `ROMPATH` -- there is
-no default location. `scripts/run-m2.sh` exits **77 (skipped)** rather than failing
+set you already have. Route 3 takes it from the Nix store, pinned by hash and added
+by hand (above); routes 1 and 2 take its directory **explicitly** as `ROMPATH` --
+there is no default location. `scripts/run-m2.sh` exits **77 (skipped)** rather than failing
 when `ROMPATH` is unset or the set is incomplete, so CI stays honest about the
 difference between "broken" and "cannot be tested here". The table below is how to
 check a set: MAME verifies each file by CRC.
@@ -162,8 +233,8 @@ version matching your romset (the a2bus API differs — 0.281 and earlier use
 the `gfx1` `ROM_LOAD` to `ROM_LOAD_OPTIONAL` in our MAME override, since a headless run
 never renders a glyph. Neither is needed for the gate.
 
-GS/OS 6.0.x disk images are freely available and unrestricted, if you want Route 2
-bootable — a System 6.0.1 *Install* disk is the useful one.
+GS/OS 6.0.x disk images are freely available and unrestricted. Route 3 fetches
+6.0.4's `System.Disk.po` by hash ([SOURCES.md](SOURCES.md)).
 
 ## A trap worth knowing
 
