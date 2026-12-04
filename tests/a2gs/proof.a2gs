@@ -1,0 +1,12 @@
+# The proof program (target/a2gs/proof.c) launched by GS/OS at boot, with the
+# card in slot 4 (`just a2gs-proof`). The hash is the host's: printf abc | sha256sum.
+# The typed line holds what MAME's keyboard posting could garble: { } [ ] " ; \ ~
+wait-text "a2nix proof" --timeout 150
+wait-text "(?m)^card in slot 4"        # not "no card in slot 4"
+wait-text "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+expect-fail save card         # the card's MAME device saves no state: refused once used
+wait-text "echo> "
+type '{ a = [ 1 "x;y" ]; b = ./c~d\\e; }\r'
+wait-text 'got: \{ a = \[ 1 "x;y" \]; b = \./c~d\\e; \}'
+wait-text "bye"
+shot $OUT/proof.png

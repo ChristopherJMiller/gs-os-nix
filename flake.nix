@@ -30,6 +30,16 @@
           disk = self'.a2gs-disk-finder;
           src = ./tools/a2gs;
         };
+        # The proof program (target/a2gs/proof.c): an OMF load file GS/OS runs
+        # at boot in the Finder's place, on its own disk (`just a2gs-proof`).
+        a2gs-proof = pkgs.runCommand "a2gs-proof" { nativeBuildInputs = [ self'.orca-toolchain ]; } ''
+          cp ${./target/a2gs/proof.c} proof.c
+          orcacc -o proof proof.c
+          orcalink -o proof proof
+          mkdir -p $out
+          cp proof $out/
+        '';
+        a2gs-disk-proof = self'.mkA2gsDisk { name = "proof"; start = self'.a2gs-proof + "/proof"; };
         # Host-side, test-only fixture generator (D7, D16).
         nbc = self'.callPackage ./nix/pkgs/nbc.nix { };
         # The C toolchain (D18, docs/TOOLCHAIN.md): ORCA/C's official release,
@@ -828,7 +838,7 @@
         inherit (ours) verilated-card mame-a2nix;
         # The emulated IIgs (docs/RUNNING.md, Route 3). apple2gs-roms and a2gs
         # need the ROM in the store: nix/pkgs/apple2gs-roms.nix says how.
-        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs;
+        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs a2gs-proof a2gs-disk-proof;
         # The test-only fixture generator (D7/D16): `nix run .#nbc -- in.nix -o out.nbc`.
         inherit (ours) nbc;
         # The C toolchain (D18): ORCA/C's release, the harness, and the wrapper

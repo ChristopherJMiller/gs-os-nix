@@ -460,6 +460,11 @@ a2gs-boot:
 a2gs-selftest:
     ./scripts/a2gs-selftest.sh
 
+# The proof program GS/OS runs at boot (target/a2gs/proof.c): .CONSOLE, the
+# card's hash of "abc", an echoed line; then with no card. 77 without the ROM.
+a2gs-proof:
+    ./scripts/a2gs-proof.sh
+
 # --- FPGA --------------------------------------------------------------------
 
 # Synthesis smoke test for ECP5 (see DECISIONS.md D10 for why not ice40).

@@ -170,6 +170,7 @@ message saying the above, and `just a2gs-boot` exits 77 (skipped).
 nix run .#a2gs -- start --window     # a window at real speed; boots to the Finder
 just a2gs-boot                       # headless: boot, read the card's ID, screenshot
 just a2gs-selftest                   # the harness against a live machine
+just a2gs-proof                      # a program of ours run by GS/OS at boot, on the card
 ```
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated
@@ -221,6 +222,15 @@ and names it. `tools/a2gs/selftest.a2gs` is the example `just a2gs-selftest`
 runs: the banner read as text, the card's ID, the Finder, its Special menu
 opened by the mouse and an icon dragged, the Desk Accessories menu by keys, a
 save state brought back, and waits that must fail.
+
+**A program of ours.** `just a2gs-proof` builds `target/a2gs/proof.c` with
+ORCA/C into a GS/OS load file (`.#a2gs-proof`), puts it on a copy of the
+boot disk as `Start` in the Finder's place (`.#a2gs-disk-proof`, by
+`mkA2gsDisk`), and runs `tests/a2gs/proof.a2gs` on it: the program writes to
+`.CONSOLE`, hashes `abc` on the card (the host's digest), and echoes a typed
+line. Then `tests/a2gs/proof-nocard.a2gs` with no card. Transcripts and
+screenshots go to `target/build/a2gs-proof/`; a run takes about 21 s.
+[EMULATOR.md](EMULATOR.md) has what it found.
 
 **The mouse.** Coordinates are pixels of the 640 x 200 super hi-res screen,
 (0, 0) at the top left, whatever the shot's size (`a2gs shot` is 704 x 462:

@@ -42,9 +42,13 @@ end
 -- A save state cannot hold the card (its MAME device saves no state), so
 -- once a program has touched it, `save` refuses. The harness's own peeks
 -- and pokes do not count.
+-- The taps live in a global, as the frame notifier does: MAME removes a tap
+-- when Lua collects its object, and a local nothing refers to is collected
+-- (measured: in a local, a program's hash on the card left `save` allowed).
 local card_used = false
 local harness_access = false
-local taps = {}
+a2gs_card_taps = {}
+local taps = a2gs_card_taps
 local slot = tonumber(os.getenv("A2GS_CARD_SLOT") or "")
 if slot then
   local lo = 0xC080 + slot * 16
@@ -74,7 +78,7 @@ end
 
 function verbs.peek(args)
   local addr, n = tonumber(args[1], 16), tonumber(args[2])
-  if not addr or not n or n < 1 or n > 65536 then error("peek wants ADDR LEN") end
+  if not addr or not n or n < 1 or n > 65536 then error("peek wants ADDR LEN", 0) end
   local out = {}
   harness_access = true
   for i = 0, n - 1 do out[#out + 1] = string.format("%02X", space:read_u8(addr + i)) end
@@ -84,7 +88,7 @@ end
 
 function verbs.poke(args)
   local addr, bytes = tonumber(args[1], 16), unhex(args[2])
-  if not addr then error("poke wants ADDR HEX") end
+  if not addr then error("poke wants ADDR HEX", 0) end
   harness_access = true
   for i = 1, #bytes do space:write_u8(addr + i - 1, bytes:byte(i)) end
   harness_access = false
@@ -133,7 +137,7 @@ local function field_of(name)
   local tag, fname = name:match("^([^\t]+)\t(.+)$")
   local port = tag and machine.ioport.ports[tag]
   local field = port and port.fields[fname]
-  if not field then error("no input field " .. name:gsub("\t", " ")) end
+  if not field then error("no input field " .. name:gsub("\t", " "), 0) end
   return field
 end
 
@@ -145,7 +149,7 @@ end
 local STAGGER = 2
 function verbs.press(args)
   local frames = tonumber(args[1])
-  if not frames or frames < 1 or #args < 2 then error("press wants FRAMES FIELD...") end
+  if not frames or frames < 1 or #args < 2 then error("press wants FRAMES FIELD...", 0) end
   local fields = {}
   for i = 2, #args do fields[#fields + 1] = field_of(args[i]) end
   local frame, down = 0, 0
@@ -210,12 +214,12 @@ local ADB_MAX = 63
 function verbs.mouse(args)
   local buttons, frames, hold = tonumber(args[1]), tonumber(args[2]), tonumber(args[3])
   if not (buttons and frames and hold) or hold < 1 or #args % 2 == 0 then
-    error("mouse wants BUTTONS FRAMES HOLD [DX DY]...")
+    error("mouse wants BUTTONS FRAMES HOLD [DX DY]...", 0)
   end
   local moves = {}
   for i = 4, #args, 2 do
     local dx, dy = tonumber(args[i]), tonumber(args[i + 1])
-    if not (dx and dy) then error("mouse: a move is two integers, not " .. args[i] .. " " .. args[i + 1]) end
+    if not (dx and dy) then error("mouse: a move is two integers, not " .. args[i] .. " " .. args[i + 1], 0) end
     moves[#moves + 1] = { dx, dy }
   end
   local m = mouse_state()
@@ -250,7 +254,7 @@ function verbs.ports()
 end
 
 function verbs.save(args)
-  if card_used then error("card used since boot") end
+  if card_used then error("card used since boot", 0) end
   machine:save(args[1])
   return after_frames(3)
 end

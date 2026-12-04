@@ -1,0 +1,6 @@
+# The proof program with no card (`just a2gs-proof` starts this one with
+# --no-card): it must say so and quit, never wait on the card's registers.
+wait-text "a2nix proof" --timeout 150
+wait-text "no card in slot 4"
+wait-text "bye"
+shot $OUT/proof-nocard.png

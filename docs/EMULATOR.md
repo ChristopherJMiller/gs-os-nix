@@ -140,3 +140,47 @@ and the entry says so.
   shape of the screen; `--raw` keeps MAME's.
 - **MAME's warning** "-video none doesn't make much sense without
   -seconds_to_run" is harmless: `a2gs` ends the run with `stop`.
+
+### A program of ours under GS/OS (2026-12-03)
+
+`target/a2gs/proof.c` (`just a2gs-proof`), an ORCA/C program on GS/OS's
+class-1 calls alone, runs at boot in the Finder's place: it opens
+`.CONSOLE`, reads `CARD.SLOT`, finds the card, hashes `abc` on it, echoes a
+line, says `bye` and quits. Its two scripts pass, with the card and without.
+
+- **`.CONSOLE` without a shell.** It opens (`OpenGS`, read and write) with no
+  shell or Text Tools set up, and writes in 80 columns; a Return starts a
+  new line. But it writes to the text page and leaves the display as GS/OS's
+  boot left it, super hi-res (`$C029` = `$C1`): the first run's text was in
+  memory, not on the screen. The program turns super hi-res off itself
+  (`$C029` bit 7 clear, a write to `$C051`). A line is read with `ReadGS` a
+  character at a time up to a Return: each key comes as it is typed, not
+  echoed. `{ a = [ 1 "x;y" ]; b = ./c~d\e; }`, typed through MAME's natural
+  keyboard, came back exact.
+- **The card under GS/OS.** A GS/OS program runs with its own data bank, so
+  the VM's absolute `LDA $C080,X` would read its own memory: the program
+  reaches the card by long addressing, `LDA $E0C080,X` (`BF 80 C0 E0`, checked
+  in the load file), 8 bits at a time. The card answered `$A2` in slot 4, and
+  `HASH_INIT`, `HASH_PUSH`, three bytes through `DATA`, `HASH_FINAL` and 32
+  bytes of `P0` gave `ba7816bf...f20015ad`, the host's `sha256sum` of `abc`,
+  with interrupts on throughout (GS/OS's, untouched). Without the card
+  (`--no-card`, and no battery RAM fixture) `$E0C0C1` is not `$A2`: "no card
+  in slot 4", then `bye`.
+- **Save states refuse a used card.** After the hash, `a2gs save` answers
+  "card used since boot", as it should. It first did not: the harness kept
+  its taps on the card's registers in a Lua local, which Lua collected, and
+  MAME removes a tap with its object; they live in a global now. The booted
+  Finder still saves: GS/OS and the Finder never touch the card's registers.
+- **`QuitGS` from `Start`**, with no program to return to, leaves the
+  program's text on the screen for a few seconds, then brings up the
+  "System 6 Program Launcher" (super hi-res, "Select the application you'd
+  like to use"), within 10 emulated seconds.
+- **Boot time.** The program's first line is on the screen 30.5 emulated
+  seconds after power-on, 9.6 s of wall time headless: a third of the
+  Finder's 90-100, which loads far more. `just a2gs-proof`, both runs, takes
+  about 21 s of wall time after its builds.
+- **Room on the disk.** `System.Disk.po` is 1,600 blocks (800 KB). With the
+  Finder as `Start` 97 are free (48.5 KB); with the proof (13 blocks) in its
+  place, 454 (227 KB). The VM's load file, about 255 KB (plan 2), does not
+  fit even there: it goes on a second disk (`a2gs start --disk A --disk B`,
+  the second in `flop4`) or a hard disk image.
