@@ -321,12 +321,23 @@ def cmd_card(args) -> int:
     print(line)
     have = dict(verbs, accesses=accesses)
     for w in args.want or []:
-        name, _, n = w.partition("=")
-        if name not in VERB_NAMES.values() and name != "accesses" and not name.startswith("$"):
+        name, eq, n = w.partition("=")
+        key = name
+        if name.startswith("$"):            # an opcode, any case: its name if it has one
+            try:
+                v = int(name[1:], 16)
+            except ValueError:
+                v = -1
+            if not 0 <= v <= 0xFF:
+                raise Fail(f"--want {w}: {name} is not an opcode $00-$FF")
+            key = VERB_NAMES.get(v, f"${v:02X}")
+        elif name not in VERB_NAMES.values() and name != "accesses":
             raise Fail(f"--want {w}: not a verb CARD-ISA.md names ({', '.join(VERB_NAMES.values())}), "
                        f"$xx, or accesses")
-        if have.get(name, 0) != int(n):
-            raise Fail(f"wanted {name}={n}, got {have.get(name, 0)} ({line})")
+        if not eq or not n.isdigit():
+            raise Fail(f"--want {w}: wants NAME=N, N a count")
+        if have.get(key, 0) != int(n):
+            raise Fail(f"wanted {name}={n}, got {have.get(key, 0)} ({line})")
     return 0
 
 

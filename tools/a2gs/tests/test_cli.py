@@ -197,3 +197,22 @@ def test_card_want_refuses_a_name_it_does_not_know(monkeypatch):
     _card_reply(monkeypatch, b"accesses 0\n")
     with pytest.raises(cli.Fail, match=r"--want HASH=1: not a verb CARD-ISA.md names"):
         cli.cmd_card(types.SimpleNamespace(want=["HASH=1"], name="t"))
+
+
+def test_card_want_hex_in_any_case(monkeypatch):
+    # `$ff=0` passed when $FF was written once: names were compared as text
+    # (card on MAME, final review). A $xx names the opcode, any case, and a
+    # named verb's opcode is the same count as its name.
+    import types
+    _card_reply(monkeypatch, b"accesses 3\nff 1\n15 2\n")
+    with pytest.raises(cli.Fail, match=r"wanted \$ff=0, got 1"):
+        cli.cmd_card(types.SimpleNamespace(want=["$ff=0"], name="t"))
+    assert cli.cmd_card(types.SimpleNamespace(want=["$ff=1", "$FF=1", "$15=2", "HASH_PUSH=2"], name="t")) == 0
+
+
+def test_card_want_malformed(monkeypatch):
+    import types
+    _card_reply(monkeypatch, b"accesses 3\n")
+    for w in ("HASH_PUSH", "accesses=x", "$zz=1", "$100=1"):
+        with pytest.raises(cli.Fail, match=r"--want "):
+            cli.cmd_card(types.SimpleNamespace(want=[w], name="t"))
