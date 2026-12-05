@@ -15,6 +15,8 @@ its recipes that build or check disks, `a2gs-selftest`, `-proof` and
 On route 0 the VM can be typed at, too: `just repl` (`a2min --repl`) reads
 lines from standard input as GS/OS's console, and the VM compiles, runs and
 prints each one itself (M3 in simulation, [COMPILER.md](COMPILER.md) "Stage 4").
+`A2MIN_NO_STD=1 just repl` is the REPL as a IIgs with no shell runs it, on
+`.CONSOLE`: the VM's own echo, Delete, Ctrl-D to end, CRs for line ends.
 `a2min --run-nix <vm> <file.nix>` does the same for a file.
 
 ## Route 0 — minimal 65816 harness (the gating check)

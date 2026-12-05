@@ -377,6 +377,29 @@ step 0). A light session, the same less those, runs under GC stress. Four plante
 must be caught: a CR that does not end a line, an empty line compiled, no
 prompt, a line read after the last one.
 
+**On `.CONSOLE`** (plan 2, Task 8, 2026-12-05). GS/OS launching the VM from
+a disk gives it no shell, and so no standard input or output: `GetStdRefNum`
+answers ref 0. The VM then opens `.CONSOLE`, read and write, one ref both
+ways (`memory.c con_open`, on first use: a run that says nothing makes no
+GS/OS call, and bench is unchanged to the cycle). There it turns super
+hi-res off (`$E0C029` bit 7, a write to `$E0C051`: GS/OS's boot leaves the
+display in super hi-res, and the console driver writes the text page --
+EMULATOR.md), prints `a2nix REPL: N bytes of C stack`, and does what a shell
+did: the console driver gives each key as typed, high bit and all, and
+echoes nothing, so the VM echoes each, takes Delete or Ctrl-H back a
+character (BS SP BS on the screen), ends a line at a Return (a CR, which
+starts a new line there; an answer ends in one too), and ends the input at
+Ctrl-D on an empty line. On standard input and output nothing changes.
+`A2MIN_NO_STD=1` makes a2min's `GetStdRefNum` answer ref 0, as GS/OS's
+does; a2min gives `.CONSOLE` the same input and output, accepts the two
+display switches -- any other write to the I/O page is still to memory
+nobody owns -- and says on standard error whether the display ended as text.
+`repl-session.py --console --session console` is the gate: `1 + 2`, `1 + 23`
+and a Delete, an 84-character line, Ctrl-D, the transcript as a IIgs
+screen would get it (`checks.repl` runs it, and four more plants: no echo,
+a Delete that erases nothing, Ctrl-D not the end, the display left as it
+was). Main segment +5: the console's refs and its flag.
+
 **4c done** (2026-10-28): the session's 68 lines answer as the host's, 991M
 cycles in all (the heavy lines are most of it), and the light session's 59
 under GC stress. Bank 0 +6, the new `vm_entry`; each run some cycles more for

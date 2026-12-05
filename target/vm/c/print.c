@@ -38,7 +38,6 @@ struct frame { obj_t *p; uint16_t i, n, depth; uint8_t tag, pad; };
 struct pstate { uint16_t out, ref, nseen, nframes; uint8_t full; };
 #define PS (*(struct pstate *)(FRONT_CSTATE + 0x80UL))
 
-struct gs_std { uint16_t pcount, prefix, ref; };
 struct gs_io  { uint16_t pcount, ref; void *buf; uint32_t req, got; };
 
 /* --- the text --------------------------------------------------------------------------- */
@@ -313,16 +312,12 @@ static void drain(void)
  * it costs bank 0 nothing. */
 void print_result(void)
 {
-    struct gs_std s;
     uint8_t code;
     if (!*(volatile uint8_t *)PRINT_ADDR) return;
     memset(&PS, 0, sizeof(struct pstate));
     memset(SEEN, 0, (uint16_t)(SEEN_N * 4U));
-    s.pcount = 2;
-    s.prefix = 11;                              /* standard output */
-    s.ref = 0;
-    gsos_call(0x2037, &s);                        /* GetStdRefNum */
-    PS.ref = s.ref;
+    con_open();
+    PS.ref = con_out;                           /* standard output, or .CONSOLE (memory.c) */
     if (*(volatile uint8_t *)RESULT_STAT_ADDR == 0xFF) {
         code = *(volatile uint8_t *)RESULT_ERR_ADDR;
         puts_("error: ");
@@ -337,6 +332,6 @@ void print_result(void)
         drain();
     }
     if (PS.full) puts_(" <TOO MANY TO PRINT>");
-    put("\n", 1);
+    put(con_raw ? "\r" : "\n", 1);              /* on .CONSOLE a Return starts a line */
     flush();
 }

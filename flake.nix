@@ -370,6 +370,7 @@
             vm=${ours.cvm}/cvm.omf
             python3 scripts/repl-session.py --a2min ./build/a2min --vm "$vm" | tee "$out"
             python3 scripts/repl-session.py --session light --gc-stress --a2min ./build/a2min --vm "$vm" | tee -a "$out"
+            python3 scripts/repl-session.py --session console --console --a2min ./build/a2min --vm "$vm" | tee -a "$out"
             python3 scripts/repl-session.py --self-test --session light --a2min ./build/a2min | tee -a "$out"
             grep -q "^REPL SESSION OK (session)" "$out"
             grep -q "^REPL SESSION OK (light, GC stress)" "$out"

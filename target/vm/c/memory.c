@@ -34,20 +34,63 @@ uint16_t stack_floor, stack_min;
 struct gs_std  { uint16_t pcount, prefix, ref; };
 struct gs_io   { uint16_t pcount, ref; const void *buf; uint32_t req, got; };
 struct gs_quit { uint16_t pcount; void *path; uint16_t flags; };
+struct gs_open { uint16_t pcount, ref; const void *path; uint16_t access; };
 
-/* A message to standard output (plan 2, Task 8: or the console) */
-void say(const char *s)
+/* The console (plan 2, Task 8): standard input and output, if a shell -- or
+ * a2min -- gives them; else `.CONSOLE`, one ref both ways, as a program GS/OS
+ * launched with no shell has it (GetStdRefNum: ref 0). Found on first use --
+ * the first thing said, the first answer printed, the REPL's start -- so a
+ * run that says nothing makes no GS/OS call (bench, to the cycle). */
+uint16_t con_in, con_out;
+uint8_t con_raw;
+
+void con_open(void)
 {
     struct gs_std d;
+    struct gs_open o;
+    if (con_out) return;
+    d.pcount = 2;
+    d.prefix = 10;
+    d.ref = 0;
+    gsos_call(0x2037, &d);                      /* GetStdRefNum: an error leaves ref 0 */
+    con_in = d.ref;
+    d.prefix = 11;
+    d.ref = 0;
+    gsos_call(0x2037, &d);
+    con_out = d.ref;
+    if (con_in && con_out) return;
+    o.pcount = 3;
+    o.ref = 0;
+    o.path = "\x08\x00.CONSOLE";                /* a GS/OS string: its length a word */
+    o.access = 3;                               /* read and write */
+    if (gsos_call(0x2010, &o)) {                /* Open: nowhere left to say anything */
+        con_in = con_out = 0;
+        return;
+    }
+    con_in = con_out = o.ref;
+    con_raw = 1;
+    /* The console driver writes the text page and leaves the display as the
+     * boot left it, super hi-res (EMULATOR.md): off ($C029 bit 7), text on
+     * ($C051), 8 bits and long, whatever the data bank */
+    asm {
+        sep #0x20
+        lda >0xE0C029
+        and #0x7F
+        sta >0xE0C029
+        sta >0xE0C051
+        rep #0x20
+    }
+}
+
+/* A message to the console */
+void say(const char *s)
+{
     struct gs_io w;
     uint32_t n = 0;
     while (s[n]) ++n;
-    d.pcount = 2;
-    d.prefix = 11;
-    d.ref = 0;
-    gsos_call(0x2037, &d);                      /* GetStdRefNum */
+    con_open();
     w.pcount = 4;
-    w.ref = d.ref;
+    w.ref = con_out;
     w.buf = s;
     w.req = n;
     w.got = 0;
@@ -68,7 +111,7 @@ _Noreturn void vm_quit(void)
 /* v in decimal, by subtraction: a divide would link ~UDIV2 into bank 0, and
  * the powers of ten are a string literal, which stays with its code */
 #define POW10 ((const uint16_t *)"\x10\x27\xE8\x03\x64\x00\x0A\x00\x01\x00")
-static void say_dec(uint16_t v)
+void say_dec(uint16_t v)
 {
     const uint16_t *pow10 = POW10;
     char b[6];

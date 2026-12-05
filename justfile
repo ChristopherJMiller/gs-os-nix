@@ -319,6 +319,7 @@ scoreboard-update: (scoreboard "--update")
 repl-session: build-a2min cvm
     python3 scripts/repl-session.py --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf
     python3 scripts/repl-session.py --session light --gc-stress --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf
+    python3 scripts/repl-session.py --session console --console --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf
 
 # Type at the VM yourself: an expression a line; the end of the input (Ctrl-D) ends it.
 repl: build-a2min cvm

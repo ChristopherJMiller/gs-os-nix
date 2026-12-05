@@ -51,6 +51,16 @@ struct GsosFs {
     std::string console_out, console_err;
     std::string console_in;                     // what is typed: a2min --repl's input
     size_t console_at = 0;
+    bool no_std = false;                        // A2MIN_NO_STD=1: no shell, GetStdRefNum gives ref 0
+    // .CONSOLE, as a program with no shell opens it (plan 2, Task 8): one ref,
+    // both ways, the same input and output as standard input and output's
+    static constexpr uint16_t CONSOLE = 0xFF01;
+    bool console_opened = false;
+    static bool is_console(const std::string &path) {
+        std::string u;
+        for (char ch : path) u += static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        return u == ".CONSOLE";
+    }
 
     bool mount(const char *spec) {
         const char *eq = std::strchr(spec, '=');
@@ -133,7 +143,12 @@ struct GsosFs {
             if (pcount >= 5) w16(pb + 14, n.dir ? 0x0D : 0x01);     // storage type
             return 0;
         }
-        case 0x2010: {                                  // Open, for reading
+        case 0x2010: {                                  // Open, for reading; .CONSOLE both ways
+            if (is_console(gs_string(r32(pb + 4)))) {
+                console_opened = true;
+                w16(pb + 2, CONSOLE);
+                return 0;
+            }
             fs::path host; Node n;
             if (const uint16_t e = lookup(gs_string(r32(pb + 4)), host, n)) return e;
             Open o;
@@ -154,7 +169,7 @@ struct GsosFs {
             return 0;
         }
         case 0x2012: {                                  // Read
-            if (r16(pb + 2) == STD_IN) {                // the console: what is left of the input
+            if (r16(pb + 2) == STD_IN || r16(pb + 2) == CONSOLE) {   // the console: what is left of the input
                 const uint32_t buf = r32(pb + 4) & 0xFFFFFF, req = r32(pb + 8);
                 uint32_t n = 0;
                 while (n < req && console_at < console_in.size())
@@ -173,9 +188,9 @@ struct GsosFs {
         }
         case 0x2013: {                                  // Write: to the console only
             const uint16_t ref = r16(pb + 2);
-            if (ref != STD_OUT && ref != STD_ERR) return invalidRefNum;
+            if (ref != STD_OUT && ref != STD_ERR && ref != CONSOLE) return invalidRefNum;
             const uint32_t buf = r32(pb + 4) & 0xFFFFFF, req = r32(pb + 8);
-            std::string &to = ref == STD_OUT ? console_out : console_err;
+            std::string &to = ref == STD_ERR ? console_err : console_out;
             for (uint32_t i = 0; i < req; ++i) to += static_cast<char>(rd(buf + i));
             w32(pb + 12, req);
             return 0;
@@ -183,10 +198,10 @@ struct GsosFs {
         case 0x2037: {                                  // GetStdRefNum: prefix 10, 11 or 12
             const uint16_t which = r16(pb + 2);
             if (which < 10 || which > 12) return paramRangeErr;
-            w16(pb + 4, static_cast<uint16_t>(0xFF00 | which));
+            w16(pb + 4, no_std ? 0 : static_cast<uint16_t>(0xFF00 | which));
             return 0;
         }
-        case 0x2014: return open.erase(r16(pb + 2)) ? 0 : invalidRefNum;   // Close
+        case 0x2014: return r16(pb + 2) == CONSOLE || open.erase(r16(pb + 2)) ? 0 : invalidRefNum;   // Close
         case 0x2019: {                                  // GetEOF
             auto it = open.find(r16(pb + 2));
             if (it == open.end()) return invalidRefNum;

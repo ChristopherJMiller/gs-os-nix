@@ -644,7 +644,7 @@ a2min.
 
 - **`LOOKUP`**: a decision for Chris ("Next actions" below). (Floats, the
   other, were decided -- soft-float in C -- and are done: [FLOAT.md](FLOAT.md).)
-- **The main segment** (16,437 bytes; bank 0's until plan 2's Task 7,
+- **The main segment** (16,442 bytes -- +5 for the console, Task 8; bank 0's until plan 2's Task 7,
   2026-12-05, when the VM became a GS/OS load file whose segments GS/OS
   places -- VM.md "Memory map", D34; 256 of them the harness block, page 3's
   until 2026-12-04, and 66 the regions' bases and tags, the C stack's floor

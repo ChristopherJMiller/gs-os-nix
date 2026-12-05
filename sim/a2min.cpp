@@ -225,6 +225,12 @@ void own_change(const gsmem::Block &b, bool granted) {
 bool io_bank(uint32_t a) { const uint32_t b = a >> 16; return b == 0x00 || b == 0x01 || b == 0xE0 || b == 0xE1; }
 bool is_slot_io(uint32_t a) { return io_bank(a) && (a & 0xFFFF) >= 0xC080 && (a & 0xFFFF) <= 0xC0FF; }
 bool is_slot_reg(uint32_t a) { return io_bank(a) && (a & 0xFFFF) == 0xC02D; }
+// The display's soft switches, which the VM sets on .CONSOLE (plan 2, Task 8):
+// NEWVIDEO ($C029; GS/OS's boot leaves super hi-res on, $C1) and TXTSET
+// ($C051). Any other write to the I/O page is to memory nobody owns.
+uint8_t newvideo = 0xC1;
+bool txtset = false;
+bool is_display(uint32_t a) { return io_bank(a) && ((a & 0xFFFF) == 0xC029 || (a & 0xFFFF) == 0xC051); }
 int  slot_of(uint32_t a) { return static_cast<int>((a & 0xF0) >> 4) - 8; }
 [[noreturn]] void not_your_card(const char *how, uint32_t a);
 
@@ -299,6 +305,7 @@ uint8_t rd8(uint32_t a) {
         return 0x00;                      // empty slot: the scan must see nothing
     }
     if (is_slot_reg(a)) return static_cast<uint8_t>(card_slot > 0 ? 1u << card_slot : 0);
+    if (io_bank(a) && (a & 0xFFFF) == 0xC029) return newvideo;
     if (a >= RAM_BYTES) die("read outside modelled RAM", a);
     return ram[a];
 }
@@ -311,6 +318,7 @@ void wr8(uint32_t a, uint8_t v) {
         return;
     }
     if (is_slot_reg(a)) die("a write to the slot register $C02D", a);
+    if (is_display(a)) { if ((a & 0xFFFF) == 0xC029) newvideo = v; else txtset = true; return; }
     if (a >= RAM_BYTES) die("write outside modelled RAM", a);
     if (sp_armed && a >= 0x0300 && a < 0x0400) page3_write(a);   // the harness block is the VM's own
     if (sp_armed && a < sp_floor &&
@@ -402,9 +410,11 @@ bool gsos_trap() {
     const uint32_t pb = (rd16(cpu.sp + 6) | (static_cast<uint32_t>(rd16(cpu.sp + 8)) << 16)) & 0xFFFFFF;
     if (num == 0x2029) { quit_called = true; bus.halted = true; return true; }   // Quit: the run is over
     // The console is always there (standard input, output and error, as a
-    // shell or the launcher gives them); a file needs a volume (A2MIN_MOUNT).
+    // shell or the launcher gives them, or .CONSOLE); a file needs a volume
+    // (A2MIN_MOUNT).
     const bool console = num == 0x2037 ||
-        ((num == 0x2012 || num == 0x2013) && (rd16(pb + 2) & 0xFF00) == 0xFF00);
+        ((num == 0x2012 || num == 0x2013 || num == 0x2014) && (rd16(pb + 2) & 0xFF00) == 0xFF00) ||
+        (num == 0x2010 && GsosFs::is_console(gsos.gs_string(rd24(pb + 4))));
     if (!console && gsos.mounts.empty())
         die("a GS/OS file call with no volume mounted (A2MIN_MOUNT)", num);
     const uint16_t err = gsos.call(num, pb);
@@ -1210,6 +1220,9 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (front_mode == 6) {                  // the session as the VM wrote it, and nothing else
         std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
         // the phase counters are each line's own (vm_once clears them): the last line's
+        if (gsos.console_opened)            // what MAME's screen would show: text, or not
+            std::fprintf(stderr, "a2min --repl: on .CONSOLE, the display: %s\n",
+                         !(newvideo & 0x80) && txtset ? "text" : "super hi-res, the text unseen");
         std::fprintf(stderr, "a2min --repl: %llu instructions, %llu CPU cycles; the last line: %u collections, "
                      "%u bytes promoted, %u of mature space; the session: %u of mature space\n",
                      static_cast<unsigned long long>(cpu.instructions), static_cast<unsigned long long>(cpu.cycles),
@@ -1619,6 +1632,7 @@ int main(int argc, char **argv) {
     mm.on_change = own_change;
     if (const char *o = std::getenv("A2MIN_OWN")) own_on = (o[0] == '1');
     if (const char *t = std::getenv("A2MIN_MM_TOP")) mm.top_down = (t[0] == '1');
+    if (const char *t = std::getenv("A2MIN_NO_STD")) gsos.no_std = (t[0] == '1');
     if (const char *b = std::getenv("A2MIN_BANK0_FREE"); b && *b) {
         bank0_free = std::strtoul(b, nullptr, 0);
         bank0_free_set = true;

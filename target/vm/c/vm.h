@@ -161,7 +161,12 @@ extern void *rset_at;               /* the remembered set: YOUNG_TAG | RSET_BASE
 #define PTR_SET(p, off, hi) do { ((uint16_t *)&(p))[0] = (uint16_t)(off); \
                                  ((uint16_t *)&(p))[1] = (hi); } while (0)
 void regions_init(void);            /* memory.c: each region, or a message and Quit */
-void say(const char *s);            /* memory.c: a message to standard output */
+void say(const char *s);            /* memory.c: a message to the console */
+void say_dec(uint16_t v);           /* memory.c: v in decimal, to the console */
+void con_open(void);                /* memory.c: the console -- standard I/O, or .CONSOLE -- once */
+extern uint16_t con_in, con_out;    /* memory.c: its refs: standard input and output, or .CONSOLE's */
+extern uint8_t con_raw;             /* memory.c: on .CONSOLE: the VM echoes, a CR ends a screen line */
+void console_init(void);            /* repl.c: the banner, on .CONSOLE */
 _Noreturn void vm_quit(void);       /* memory.c: GS/OS's Quit */
 uint16_t gsos_call(uint16_t num, void *pb);   /* gsos.c */
 
