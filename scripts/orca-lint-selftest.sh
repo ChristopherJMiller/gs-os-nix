@@ -54,7 +54,7 @@ plant "lint: an unused variable (sha256.c)"  sha256.c '$a static void lint_plant
 plant "lint: an undefined function (run.c)"  run.c    '$a void lint_plant(void) { planted(); }'           'undefined function'
 plant "lint: a constant changed (data.c)"    data.c   '$a void lint_plant(void) { uint8_t c = 300; (void)c; }' 'changes value of constant'
 plant "link: an unresolved reference (data.c)" data.c '$a extern obj_t *planted_global; void lint_plant(void) { planted_global = 0; }' 'Unresolved reference'
-plant "assert: the remembered set outgrows bank 5" vm.h 's/^#define RSET_N           256$/#define RSET_N           512/' 'fits in bank 5'
+plant "assert: the remembered set outgrows its bank" vm.h 's/^#define RSET_N           256$/#define RSET_N           512/' 'fits the windows'
 
 echo
 [ "$fail" -eq 0 ] || exit 1
