@@ -162,7 +162,8 @@ def unescape(text: str) -> str:
 
 
 def cmd_type(args) -> int:
-    _ok(_session(args).call("post", unescape(args.text), timeout_wall=30 + len(args.text)), "type")
+    r = _ok(_session(args).call("post", unescape(args.text), timeout_wall=30 + len(args.text)), "type")
+    print(f"at {r.time:.3f} s")             # answered once all is typed: when the last key went in
     return 0
 
 
@@ -210,12 +211,13 @@ def cmd_wait_text(args) -> int:
         # blanks: `$` ends what is seen
         screen = "\n".join(r.rstrip() for r in rows)
         if mode in ("text40", "text80") and pattern.search(screen):
+            print(f"at {t:.3f} s")          # the emulated time of the screen that matched
             return 0
         if t - t0 > timeout or time.monotonic() - w0 > cap:
             why = (f"{timeout:g} emulated seconds passed" if t - t0 > timeout
                    else f"the wall-clock cap of {cap:g} s passed at {t - t0:.1f} emulated seconds")
             raise Fail(f"no {args.regex!r} on the screen: {why} (at {t:.2f} s, mode {mode})\n{screen}")
-        time.sleep(0.05)
+        time.sleep(0.01)                    # ~0.12 emulated s at MAME's ~12x, headless
 
 
 def in_process(name: str):

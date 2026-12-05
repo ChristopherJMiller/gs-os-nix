@@ -400,6 +400,17 @@ screen would get it (`checks.repl` runs it, and four more plants: no echo,
 a Delete that erases nothing, Ctrl-D not the end, the display left as it
 was). Main segment +5: the console's refs and its flag.
 
+**On the emulated IIgs** (plan 2, 2026-12-05): M3 on GS/OS itself. GS/OS
+6.0.4 in MAME, with the card, launches the VM from a volume of its own, and
+it answers at `.CONSOLE` as the host does: `just a2gs-repl` types a session
+of thirteen lines -- the card's SHA-256, a file read through GS/OS, a
+derivation, a 3,000-element `genList` promoted to the card, a line past 80
+columns -- and compares each answer with `nix-instantiate`'s, in about 45
+emulated seconds from power-on to the prompt ([RUNNING.md](RUNNING.md)
+Route 3, "The REPL"; [EMULATOR.md](EMULATOR.md) "Our REPL answers"). The
+binary is the one every a2min gate runs; nothing in it changed between
+them.
+
 **4c done** (2026-10-28): the session's 68 lines answer as the host's, 991M
 cycles in all (the heavy lines are most of it), and the light session's 59
 under GC stress. Bank 0 +6, the new `vm_entry`; each run some cycles more for

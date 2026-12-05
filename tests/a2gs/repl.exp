@@ -1,0 +1,13 @@
+7
+"hello world"
+{ a = 1; b = 2; }
+25
+[ 2 4 6 ]
+"{\"a\":[1,2,{\"b\":null}],\"c\":\"s\"}"
+{ success = false; value = false; }
+"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+"/nix/store/208k7fzw2kn6vq0fnc2aa9nl6b3y5nv6-x"
+"hello from the IIgs\n"
+200
+3000
+"item number 0, item number 1, item number 2, item number 3, item number 4, item number 5, item number 6"

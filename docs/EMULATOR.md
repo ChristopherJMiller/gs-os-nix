@@ -269,3 +269,70 @@ Ctrl-D quits it, and GS/OS puts up its System 6 Program Launcher.
   `wait-text` matched the raw rows, 80 columns with their trailing blanks,
   so `(?m)^3$` never matched a `3` alone on its line, though the failure
   printed the rows stripped; it matches the screen as `a2gs text` prints it.
+
+### Our REPL answers (2026-12-05)
+
+`just a2gs-repl` (`scripts/a2gs-repl.py`, plan 2, Task 10) boots Task 9's two
+disks, waits for the banner, types each line of `tests/a2gs/repl.txt` with a
+Return, waits for the next prompt, and compares the answer -- its rows
+joined, a long one wraps at 80 columns -- with the host's
+(`tests/a2gs/repl.exp`, `nix-instantiate --eval --strict -E`). All thirteen
+lines answer as the host does: arithmetic, strings, sets, `let`, `map`,
+`toJSON`, `tryEval`, SHA-256 on the card, a derivation's `outPath`, a file
+read through GS/OS from `/A2NIX/Data`, a recursion 200 deep, a 3,000-element
+`genList` that collects and promotes to the card (7 collections, 122 KB
+promoted, 194,058 card accesses on a2min), and an 84-character line whose
+answer wraps. Then Ctrl-D, and GS/OS is still running. A wrong answer
+planted in a copy of the `.exp` fails the run, naming its line.
+
+- **Boot to prompt**: 43.8 to 45.7 emulated seconds over seven boots, 6.8 s
+  of wall time headless.
+- **Where GS/OS put it** (the harness block found in memory by its
+  signature, `a2gs peek` over banks `$02-$7F`): the main segment in bank 4
+  (the block at `$0446B4`), the nine regions in banks `$09-$11`, the C stack
+  `$1800-$67FF` -- all 20,480 bytes of `STACK_WANT`, from bank 0's free 33
+  KB. a2min puts them at `$02xxxx`, `$07-$0F` and `$7000-$BFFF`: other
+  places, the same answers, which is what the Memory Manager's globals are
+  for (D34).
+- **MAME against a2min, a line at a time** (the run's table; a2min's cycles
+  at 2.8 MHz):
+
+  | Line | MAME s | a2min s | a2min cycles |
+  |---|---:|---:|---:|
+  | `(derivation { ... }).outPath` | 1.72 | 1.84 | 5,138,684 |
+  | `... f 200` (recursion) | 1.27 | 1.22 | 3,410,864 |
+  | `builtins.length (builtins.genList ... 3000)` | 11.58 | 11.34 | 31,745,999 |
+  | `count 270` (below) | 1.42 | 1.49 | 4,183,409 |
+  | a 16-derivation chain (below) | 6.60 | 6.64 | 18,587,133 |
+
+  Where a line takes longer than the measurement's floor, MAME's IIgs runs
+  the VM as fast as a2min's cycle model says, to within 6%: 0.94 to 1.02.
+  The floor is ~1.2 emulated seconds -- the driver's wait is a fresh `a2gs`
+  process, ~0.1 s of wall time at MAME's ~12x -- so the short lines (a2min:
+  0.24 to 0.5 s) all read about 1.2 and say nothing about speed.
+- **The `$Cxxx` slowdown** is not resolved by this: the genList line's
+  194,058 card accesses are ~1% of its time at a2min's 1.024 MHz stretch,
+  under what a 2% agreement can see. MAME's own slot timing against
+  a2min's stays open (below).
+- **As deep on MAME as on a2min**: `eval-okay-deep-nesting`'s non-tail
+  recursion, typed as `let count = n: if n == 0 then 0 else 1 + count (n -
+  1); in count N`, holds 270 levels and is `E_NOMEM` at 271 on both;
+  `eval-okay-derivation-chain`'s chain of derivations holds 16 and is
+  `E_NOMEM` at 17 on both. GS/OS's interrupts, which take the VM's stack,
+  cost it no level: they fit in the 1 KB margin.
+- **The card under GS/OS**: found through `$C02D` (the battery RAM's Your
+  Card slots), reached at `$E0C0nX`, with GS/OS's VBL and ADB interrupts on
+  throughout; every answer as on a2min, the card's hash and promotions
+  included, and with no card the CPU's answers (Task 9).
+- **What broke on the way, and why**: nothing in the VM between a2min and
+  MAME. What broke was ours around it: the launcher's error path (a QuitGS
+  to a pathname never fails to its caller), the harness under a locked
+  screen (SDL's video), and `wait-text`'s trailing blanks -- "The IIgs
+  boots into our REPL" above; and the measurement's floor, here.
+
+**Open, for the real machine**: the `$Cxxx` slowdown -- MAME's model of the
+slot bus and a2min's 1.024 MHz stretch -- on a line heavy enough in card
+accesses to see it; the card's own timing behind the bus, which only the
+hardware has; and the speed of a real IIgs's RAM refresh and slow-side
+accesses, which MAME models and a2min does not, though here they agreed
+within the measurement.

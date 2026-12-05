@@ -1,0 +1,13 @@
+1 + 2 * 3
+"hello" + " " + "world"
+{ b = 2; a = 1; }
+let x = 5; y = x * x; in y
+builtins.map (x: x * 2) [ 1 2 3 ]
+builtins.toJSON { a = [ 1 2 { b = null; } ]; c = "s"; }
+builtins.tryEval (throw "caught")
+builtins.hashString "sha256" "abc"
+(derivation { name = "x"; system = "y"; builder = "/b"; }).outPath
+builtins.readFile /A2NIX/Data/hello.txt
+let f = n: if n == 0 then 0 else 1 + f (n - 1); in f 200
+builtins.length (builtins.genList (x: toString x) 3000)
+builtins.concatStringsSep ", " (builtins.genList (x: "item number ${toString x}") 7)

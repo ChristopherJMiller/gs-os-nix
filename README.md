@@ -42,6 +42,7 @@ nix develop .#hw     # KiCad 10, SKiDL, Freerouting: the board itself (hw/README
 nix flake check      # cocotb suites, lint, synth smoke, conformance scoreboard, hw-* gates
 just repl            # type Nix at the VM: each line compiled, run and printed by it, on a2min
 nix run .#a2gs -- start --window   # a whole IIgs: GS/OS 6.0.4 and the card in MAME (needs the ROM, below)
+just a2gs-repl       # our REPL on that IIgs: GS/OS launches the VM, each answer the host's (Route 3)
 ```
 
 `apple2gs` ROMs are not redistributable and must be supplied by you: added to the

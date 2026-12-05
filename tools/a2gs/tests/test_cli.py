@@ -89,3 +89,26 @@ def test_wait_text_matches_the_screen_as_seen(monkeypatch):
     monkeypatch.setattr(cli, "screen_of", lambda s: ("text80", rows, 0.0))
     args = types.SimpleNamespace(regex="(?m)^3$", timeout="0", wall_cap="0", name="t")
     assert cli.cmd_wait_text(args) == 0
+
+
+def test_wait_text_says_when_it_matched(monkeypatch, capsys):
+    # the emulated time of the screen that matched: a caller timing the
+    # machine (scripts/a2gs-repl.py) needs no second call, which would cost
+    # emulated seconds at MAME's speed (plan 2, Task 10)
+    import types
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=40.0))
+    monkeypatch.setattr(cli, "screen_of", lambda s: ("text80", ["nix>".ljust(80)], 45.125))
+    args = types.SimpleNamespace(regex="(?m)^nix>$", timeout="0", wall_cap="0", name="t")
+    assert cli.cmd_wait_text(args) == 0
+    assert capsys.readouterr().out == "at 45.125 s\n"
+
+
+def test_type_says_when_it_was_typed(monkeypatch, capsys):
+    # post is answered once the text is all typed: its time is when the last
+    # key went in, the start of what scripts/a2gs-repl.py times (Task 10)
+    import types
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a, **k: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=12.5))
+    assert cli.cmd_type(types.SimpleNamespace(text="1 + 2\\r", name="t")) == 0
+    assert capsys.readouterr().out == "at 12.500 s\n"

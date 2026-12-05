@@ -490,6 +490,12 @@ a2gs-proof:
 a2gs-repl-boot:
     ./scripts/a2gs-repl-boot.sh
 
+# Our REPL on the emulated IIgs, line by line (plan 2, Task 10; RUNNING.md
+# Route 3, "The REPL"): each answer the host's, each line's emulated seconds
+# beside a2min's cycles for it. 77 without the ROM.
+a2gs-repl *flags: build-a2min
+    python3 scripts/a2gs-repl.py --a2min ./sim/build_a2min/a2min {{flags}}
+
 # What plan 2 needs: what GS/OS gives a program (target/a2gs/probe.c) and the
 # boot disk's room for the VM. 77 without the ROM.
 a2gs-probe:

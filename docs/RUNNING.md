@@ -182,6 +182,8 @@ just a2gs-boot                       # headless: boot, read the card's ID, scree
 just a2gs-selftest                   # the harness against a live machine
 just a2gs-proof                      # a program of ours run by GS/OS at boot, on the card
 just a2gs-probe                      # what GS/OS gives a program, and the boot disk's room
+just a2gs-repl-boot                  # the IIgs boots into our REPL; the launcher's refusals
+just a2gs-repl                       # our REPL, a session of lines, each answer the host's
 ```
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated
@@ -196,10 +198,10 @@ name, of letters, digits, `.`, `_` and `-`, never a path):
 | `a2gs sleep SECONDS` | run that many emulated seconds |
 | `a2gs shot FILE [--raw]` | a screenshot, PNG |
 | `a2gs status` / `log [-n N]` / `stop` | how it was started and its emulated time; MAME's log; stop (a name with no session is refused) |
-| `a2gs type TEXT` | type through MAME's natural keyboard: `\r` (or `\n`) is Return, `\t` Tab, `\e` Esc, `\\` a backslash. `a2gs type '{ a = 1; }\r'` |
+| `a2gs type TEXT` | type through MAME's natural keyboard: `\r` (or `\n`) is Return, `\t` Tab, `\e` Esc, `\\` a backslash. `a2gs type '{ a = 1; }\r'`. Prints the emulated time once all is typed |
 | `a2gs key CHORD...` | press keys, in turn: `a2gs key Ctrl+OpenApple+Esc`, `a2gs key Down Down Return`. Names: `Return Esc Tab Delete Space Left Right Up Down Ctrl OpenApple Option Shift Reset`, letters, digits |
 | `a2gs text [--raw]` | the text screen, decoded (40 or 80 columns, MouseText as `░`); in a graphics mode it fails, saying which, unless `--raw` |
-| `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines, each without its trailing blanks, as `a2gs text` prints it); `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
+| `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines, each without its trailing blanks, as `a2gs text` prints it), and print the emulated time of the screen that matched; `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
 | `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
 | `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
 | `a2gs ports` | MAME's input fields, for `keys.py`'s table |
@@ -246,6 +248,43 @@ boot disk as `Start` in the Finder's place (`.#a2gs-disk-proof`, by
 line. Then `tests/a2gs/proof-nocard.a2gs` with no card. Transcripts and
 screenshots go to `target/build/a2gs-proof/`; a run takes about 21 s.
 [EMULATOR.md](EMULATOR.md) has what it found.
+
+**The REPL** (plan 2). Two disks: `.#a2gs-disk-repl`, the release's
+`System.Disk` with `Start` replaced by a launcher (`target/a2gs/launch.c`),
+and `.#a2gs-disk-vm`, a volume `A2NIX` holding the VM's load file as `CVM`
+(the same `cvm.omf` every route-0 gate runs) and `Data/HELLO.TXT`. GS/OS
+boots the first, the launcher quits to `/A2NIX/CVM`, and the VM opens
+`.CONSOLE` and prints `a2nix REPL: 20480 bytes of C stack`, then `nix> `:
+about 45 emulated seconds after power-on. To type at it yourself:
+
+```sh
+nix run .#a2gs -- start --window \
+    --disk "$(nix build .#a2gs-disk-repl --no-link --print-out-paths)/boot.po" \
+    --disk "$(nix build .#a2gs-disk-vm --no-link --print-out-paths)/volume.po"
+```
+
+Type a Nix expression and Return: `1 + 2`, `builtins.hashString "sha256"
+"abc"` (on the card), `builtins.readFile /A2NIX/Data/hello.txt` (through
+GS/OS). Delete erases a character; a line may run past 80 columns; each line
+is its own evaluation, as `nix-instantiate --eval --strict -E`. Ctrl-D on
+an empty line quits to GS/OS's Program Launcher. `just a2gs-repl` types
+`tests/a2gs/repl.txt` and compares each answer with the host's
+(`tests/a2gs/repl.exp`; `--update` writes it from `nix-instantiate`, and
+`--session FILE` types another), printing each line's emulated seconds
+beside a2min's cycles for it; `just a2gs-repl-boot` boots it with the card
+and without, and the launcher's two refusals.
+
+- *"a2nix: cannot launch /A2NIX/CVM: error $0045"*: no volume `A2NIX` in the
+  second drive -- start with both disks; `$0046`: the volume has no `CVM`.
+  (The launcher asks before it quits: a QuitGS to a missing volume would
+  have GS/OS ask for the disk instead.)
+- *No banner, the Finder or a dialog*: the first disk is not
+  `.#a2gs-disk-repl`.
+- *"The video driver did not add any displays"*: an older `a2gs`, headless
+  under a locked screen; this one gives MAME SDL's dummy video headless.
+- *An answer `error: E_NOMEM`* where the host answers: the VM's limits, the
+  same as on a2min (EMULATOR.md "Our REPL answers": 270 levels of non-tail
+  recursion, a chain of 16 derivations).
 
 **The mouse.** Coordinates are pixels of the 640 x 200 super hi-res screen,
 (0, 0) at the top left, whatever the shot's size (`a2gs shot` is 704 x 462:
