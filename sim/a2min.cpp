@@ -92,7 +92,7 @@ constexpr uint32_t HB_RESULT = 0x00, HB_DIAG = 0x10, HB_STAT = 0x20,      // RES
                    HB_GSOS = 0x34, HB_MATURE_STRESS = 0x35, HB_FRONT_MODE = 0x36, HB_PRINT = 0x37,
                    HB_SRC_LEN = 0x38, HB_FLAGS_END = 0x3A, HB_STATS = 0x40, HB_SIG = 0xE0;
 constexpr char HB_SIGNATURE[] = "A2NIXHB1";
-constexpr uint32_t HB_REGION = 0x70;
+constexpr uint32_t HB_REGION = 0x70, HB_STACK_LO = 0xB0, HB_STACK_HI = 0xB2;
 
 int card_slot = 4;
 // A2MIN_CARD_REFUSE=<verb>: the card answers that verb E_BADVERB, as a card
@@ -166,6 +166,22 @@ constexpr uint32_t MM_BANK0_LO = 0x000800, MM_BANK0_HI = 0x00C000;
 constexpr uint32_t MM_GEN_LO = 0x020000, MM_GEN_HI = 0x800000;
 constexpr uint32_t MM_HANDLES = 0xE00000, MM_HANDLES_END = 0xE10000;
 constexpr uint16_t APP_UID = 0x1002;      // the application's user ID, as orcarun's
+constexpr uint16_t SYS_UID = 0x3001;      // GS/OS's own: what it holds of bank 0 (A2MIN_BANK0_FREE)
+// The C VM's stack sizes (target/vm/c/vm.h; scripts/bank-gate.py holds them
+// equal): the largest bank-0 block up to WANT, at least LEAST, S checked
+// against its floor + MARGIN. The tripwire below is the C stack's.
+constexpr uint16_t VM_STACK_WANT = 0x5000, VM_STACK_LEAST = 0x2000, VM_STACK_MARGIN = 0x0400;
+// omf2bin's stub starts S at $BFFF: the entry stack, 1 KB, the program's
+// until the VM moves to its own
+constexpr uint32_t ENTRY_STACK_LO = 0xBC00;
+// A2MIN_BANK0_FREE=n: bank 0 as GS/OS leaves it, one free run of n bytes
+// (page-aligned down) just after the program, the rest GS/OS's; by default
+// the VM's whole stack. A2MIN_STACK_ROOM=n: when S first moves into the VM's
+// block, a2min lowers it to leave n bytes over the floor -- what the stub's
+// LDA #top was patched for before plan 2: scripts/stack-stress.sh steps it.
+uint32_t bank0_free = VM_STACK_WANT;
+bool bank0_free_set = false;
+uint32_t stack_room = 0;
 void mm_fatal(const char *msg, uint32_t v) {
     std::fprintf(stderr, "a2min: Memory Manager: ");
     std::fprintf(stderr, msg, static_cast<unsigned>(v));
@@ -185,7 +201,7 @@ bool own_on = false, own_armed = false;
 uint32_t own_entry = 0;                   // where the program starts: the tripwire arms there
 std::vector<uint16_t> own_pages(RAM_BYTES >> 8);
 void own_change(const gsmem::Block &b, bool granted) {
-    if (!b.size) return;
+    if (!b.size || b.uid != APP_UID) return;     // GS/OS's blocks are not the program's
     for (uint32_t pg = b.addr >> 8; pg <= (b.addr + b.size - 1) >> 8; ++pg)
         own_pages[pg] = static_cast<uint16_t>(own_pages[pg] + (granted ? 1 : -1));
 }
@@ -426,7 +442,16 @@ bool tool_trap() {
 // program's, and the tripwire arms at that entry (A2MIN_OWN). Only a flat
 // image starts with the stub; the SP base is the one it loads.
 void entry_stack() {
-    mm.reserve(0x7000, 0xC000 - 0x7000, APP_UID, 0xC000);
+    mm.reserve(ENTRY_STACK_LO, 0xC000 - ENTRY_STACK_LO, APP_UID, 0xC000);
+    const uint32_t start = (bank0_end + 0xFF) & ~0xFFu;
+    uint32_t end = start + (bank0_free & ~0xFFu);
+    if (bank0_end < 0x10000 && start <= ENTRY_STACK_LO) {
+        if (end > ENTRY_STACK_LO && bank0_free_set)
+            die("A2MIN_BANK0_FREE: more than bank 0 has between the program and the entry stack", end);
+        if (end > ENTRY_STACK_LO) end = ENTRY_STACK_LO;
+        mm.reserve(MM_BANK0_LO, LOAD_ADDR - MM_BANK0_LO, SYS_UID, 0xC000);
+        if (ENTRY_STACK_LO > end) mm.reserve(end, ENTRY_STACK_LO - end, SYS_UID, 0xC000);
+    }
     if (ram[LOAD_ADDR] == 0x18 && ram[LOAD_ADDR + 1] == 0xFB && ram[LOAD_ADDR + 0x0C] == 0x22)
         own_entry = ram[LOAD_ADDR + 0x0D] | (ram[LOAD_ADDR + 0x0E] << 8) | (ram[LOAD_ADDR + 0x0F] << 16);
 }
@@ -611,22 +636,21 @@ void print_symbol_profile() {
     if (unattributed) std::printf("    %5.1f%% outside every symbol\n", 100.0 * unattributed / (total ? total : 1));
 }
 
-// The C VM's stack runs down from $BFFF to its floor at $7000, above the
-// program (docs/VM.md "The C stack", DECISIONS.md D31); under the floor is
-// bank 0's room to grow, then its globals. A VM run that takes S under the
-// floor has written over something -- silently: when the stack was
+// The C VM's stack is a bank-0 block it asks the Memory Manager for (plan 2,
+// docs/VM.md "The C stack", DECISIONS.md D31): the largest there is, up to
+// VM_STACK_WANT, at least VM_STACK_LEAST, S checked against its floor +
+// VM_STACK_MARGIN. It names the block in the harness block (HB_STACK_LO/HI),
+// and a2min takes it from there when S moves into it. A VM run that takes S
+// under the floor has written over something -- silently: when the stack was
 // $0400-$1FFF, over the harness's flags, which turned GC stress and verb
 // masks on mid-run, and STATS, which read 80 MB promoted, before the VM's own
-// check saw it. So a2min stops such a run loudly: S in $0200-$6FFF (page 1 is
-// the caller's stack, which the VM returns to), or a write by the VM to bank
-// 0 that is nobody's -- page 3 (its own message: the harness block was there
-// until plan 2, and on the IIgs it is GS/OS's), the old stack ($0400-$1FFF),
-// and the growth room (from the image's end up to the floor).
-// Armed once S has been moved up into the VM's stack (the reset seeds it at
-// $01FF). 0: off (other programs). scripts/bank-gate.py holds these two
-// numbers to vm.h's STACK_TOP and STACK_FLOOR, and the stub's to STACK_TOP.
-constexpr uint16_t VM_STACK_TOP = 0xBFFF, VM_STACK_FLOOR = 0x7000;
-uint16_t sp_floor = 0;
+// check saw it. So a2min stops such a run loudly: S under the floor, or a
+// write by the VM to bank 0 under it that is not the program's -- page 3 (its
+// own message: the harness block was there until plan 2, and on the IIgs it
+// is GS/OS's), $0400-$1FFF, and the image's end up to the floor. 0: not yet
+// (or another program).
+bool sp_watch = false;                    // a VM run: its stack is the block it names
+uint16_t sp_floor = 0, sp_top = 0;
 uint16_t sp_low = 0xFFFF;                 // the lowest S of the VM's run
 uint32_t bank0_end = 0x10000;             // where the image's bank-0 part ends
 bool sp_armed = false;
@@ -652,6 +676,19 @@ bool run_to_halt(uint64_t budget = 2'500'000'000) {
     cpu.push16(seed);
     sp_armed = false;
     while (!bus.halted && cpu.cycles < budget) {
+        if (sp_watch && !sp_floor) {                    // has the VM moved S into its block?
+            const uint16_t lo = ram[hb_base + HB_STACK_LO] | (ram[hb_base + HB_STACK_LO + 1] << 8);
+            const uint16_t hi = ram[hb_base + HB_STACK_HI] | (ram[hb_base + HB_STACK_HI + 1] << 8);
+            if (lo && cpu.sp >= lo && cpu.sp <= hi) {
+                sp_floor = lo;
+                if (stack_room) {
+                    if (stack_room < VM_STACK_MARGIN || lo + stack_room - 1 > cpu.sp)
+                        die("A2MIN_STACK_ROOM: under the margin, or more than the block has", stack_room);
+                    cpu.sp = static_cast<uint16_t>(lo + stack_room - 1);
+                }
+                sp_top = cpu.sp;
+            }
+        }
         if (sp_floor) {
             if (cpu.sp >= sp_floor) {                   // in the VM's stack
                 sp_armed = true;
@@ -982,24 +1019,9 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     // Every flag, so the block's own defaults (the REPL, GS/OS, printing: what
     // the IIgs runs with, where nobody sets them) never leak into a run.
     for (uint32_t i = HB_GC_STRESS; i < HB_FLAGS_END; ++i) ram[hb_base + i] = 0;
-    sp_floor = VM_STACK_FLOOR;                  // the C VM's stack floor (docs/VM.md)
+    sp_watch = true;                            // the C VM's stack, once it names it (docs/VM.md)
+    sp_floor = sp_top = 0;
     sp_low = 0xFFFF;
-    // A2MIN_STACK_TOP=<hex>: start the VM's stack there instead of $BFFF, by
-    // patching omf2bin's stub (CLC XCE REP TSC STA $03FE, then LDA #$BFFF TCS
-    // at $2008). Stepping it down puts every operation of a program at every
-    // depth near the floor: scripts/stack-stress.sh, which the tripwire above
-    // turns into a test that a check is never too late.
-    if (const char *t = std::getenv("A2MIN_STACK_TOP"); t && *t) {
-        const unsigned top = static_cast<unsigned>(std::strtoul(t, nullptr, 16));
-        if (ram[0x2008] != 0xA9 || ram[0x2009] != (VM_STACK_TOP & 0xFF) || ram[0x200A] != (VM_STACK_TOP >> 8) ||
-            ram[0x200B] != 0x1B || top <= VM_STACK_FLOOR || top > VM_STACK_TOP) {
-            std::fprintf(stderr, "A2MIN_STACK_TOP: no stub to patch, or $%04X is outside $%04X-$%04X\n", top,
-                         VM_STACK_FLOOR + 1, VM_STACK_TOP);
-            return 2;
-        }
-        ram[0x2009] = static_cast<uint8_t>(top & 0xFF);
-        ram[0x200A] = static_cast<uint8_t>(top >> 8);
-    }
     // The VM collects at every bytecode boundary when this byte is set (gc.c),
     // which turns every fixture into a collector test.
     // A2MIN_GC_PERIOD=k makes that every k-th boundary instead (vm.h gc_due):
@@ -1110,8 +1132,9 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         const uint32_t n = std::min<uint32_t>(r16at(NBC_BASE, 8) | (r16at(NBC_BASE, 10) << 16), NBC_MAX);
         read_chunk_kinds(std::vector<uint8_t>(&ram[NBC_BASE], &ram[NBC_BASE] + n));
     }
-    // The VM quit before it ran: it said why, on standard output
-    if (quit_called && ram[hb_base + HB_STAT] == 0) {
+    // The VM quit before it ran -- no regions, or no stack: it said why, on
+    // standard output
+    if (quit_called && (!wdm_seen || !sp_floor)) {
         std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
         return 1;
     }
@@ -1130,12 +1153,11 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
                 nbc_path, static_cast<unsigned long long>(cpu.instructions),
                 static_cast<unsigned long long>(cpu.cycles),
                 static_cast<unsigned long long>(slot_accesses));
-    // How deep the C stack went, from the stub's top: what stack-stress.sh
-    // sweeps over, and what a program's nesting costs (VM.md "The C stack").
-    {
-        const unsigned top = ram[0x2009] | (ram[0x200A] << 8);
-        if (sp_low <= top) std::printf("  stack: lowest S $%04X, %u bytes under the top\n", sp_low, top - sp_low);
-    }
+    // How deep the C stack went, from where it started in its block: what
+    // stack-stress.sh sweeps over, and what a program's nesting costs (VM.md
+    // "The C stack").
+    if (sp_floor && sp_low <= sp_top)
+        std::printf("  stack: lowest S $%04X, %u bytes under the top\n", sp_low, sp_top - sp_low);
     // Where the Memory Manager put the regions (HB_REGION's order: nursery,
     // stage, image, windows, scratch, source, front, front_out, the
     // compiler's scratch): their banks
@@ -1417,6 +1439,11 @@ int main(int argc, char **argv) {
     mm.on_change = own_change;
     if (const char *o = std::getenv("A2MIN_OWN")) own_on = (o[0] == '1');
     if (const char *t = std::getenv("A2MIN_MM_TOP")) mm.top_down = (t[0] == '1');
+    if (const char *b = std::getenv("A2MIN_BANK0_FREE"); b && *b) {
+        bank0_free = std::strtoul(b, nullptr, 0);
+        bank0_free_set = true;
+    }
+    if (const char *r = std::getenv("A2MIN_STACK_ROOM"); r && *r) stack_room = std::strtoul(r, nullptr, 0);
     if (const char *b = std::getenv("A2MIN_RAM_BANKS"); b && *b) {
         const unsigned long n = std::strtoul(b, nullptr, 0);
         if (n < 1 || n > 0x7E) { std::fprintf(stderr, "A2MIN_RAM_BANKS must be 1..126\n"); return 2; }

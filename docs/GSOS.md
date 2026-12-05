@@ -121,10 +121,13 @@ Its Tool Locator (`JSL $E10000`, the call in X) has the calls the VM and its
 tests make -- `MMStartUp`, `NewHandle`, `DisposeHandle`, `FreeMem`,
 `MaxBlock`, `TotalMem` -- and stops a run at any other, naming it.
 
-The pool is an 8 MB IIgs's, as GS/OS gives it to an application: bank 0
-from `$0800` to `$BFFF`, less what is loaded there, and banks `$02`-`$7F`.
-Bank 1 is kept out, as on the IIgs. `A2MIN_RAM_BANKS=n` ends it at bank
-`n + 1`: a smaller machine.
+The pool is an 8 MB IIgs's, as GS/OS gives it to an application: in bank 0
+one free run of `A2MIN_BANK0_FREE` bytes (default 20,480) just after what is
+loaded, the rest of `$0800-$BBFF` GS/OS's and `$BC00-$BFFF` the program's
+entry stack; and banks `$02`-`$7F`. Bank 1 is kept out, as on the IIgs.
+`A2MIN_RAM_BANKS=n` ends it at bank `n + 1`: a smaller machine. A block
+GS/OS holds is no program's, so the ownership tripwire below counts only
+the program's own.
 
 `A2MIN_OWN=1` is the ownership tripwire: from the program's entry on, a
 write is allowed only to memory someone owns -- the loaded program, its

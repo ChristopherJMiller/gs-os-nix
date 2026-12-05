@@ -17,10 +17,11 @@ GSIM image and the symbol map, `orcalink +S` / `omf2bin --syms`):
      static -- is in the same file's ledger, with its size. The diff that
      grows bank 0 says which symbol grew, and a function that lands there
      from a file with no `segment` (which c-lint refuses first) is named.
-  4. Bank 0 ends at or under vm.h's STACK_FLOOR: above it the C stack runs
-     down from STACK_TOP (D31). The two places that repeat those numbers
-     agree with vm.h -- the stub omf2bin wrote into the image (its LDA #top)
-     and a2min's tripwire (sim/a2min.cpp).
+  4. The C stack is a bank-0 block the VM asks for (D31, plan 2): vm.h's
+     STACK_WANT, STACK_LEAST and STACK_MARGIN equal a2min's copies
+     (sim/a2min.cpp), and bank 0 ends low enough that a2min's model -- one
+     free run after the program, under its 1 KB entry stack at
+     ENTRY_STACK_LO -- has room for all of STACK_WANT.
   (A fifth -- no code in the banks the VM used for data -- went with plan 2:
   the VM's regions are whatever the Memory Manager grants, around the code.)
 
@@ -86,16 +87,21 @@ def read_budget(budp):
     return budget, allowed, ledger
 
 
+STACK_SIZES = ("STACK_WANT", "STACK_LEAST", "STACK_MARGIN")
+
+
 def memory_map(vmh, a2m):
-    """vm.h's STACK_TOP and STACK_FLOOR, and a2min's copy of them."""
+    """vm.h's stack sizes; a2min's copies of them, and its entry stack's base."""
     d = {}
     for l in open(vmh):
-        m = re.match(r"#define\s+(STACK_TOP|STACK_FLOOR)\s+0x([0-9A-Fa-f]+)U?\b", l)
+        m = re.match(r"#define\s+(STACK_WANT|STACK_LEAST|STACK_MARGIN)\s+0x([0-9A-Fa-f]+)U?\b", l)
         if m:
             d[m.group(1)] = int(m.group(2), 16)
-    m = re.search(r"constexpr uint16_t VM_STACK_TOP = 0x([0-9A-Fa-f]+), VM_STACK_FLOOR = 0x([0-9A-Fa-f]+);",
-                  open(a2m).read())
-    return d, ((int(m.group(1), 16), int(m.group(2), 16)) if m else None)
+    src = open(a2m).read()
+    m = re.search(r"constexpr uint16_t VM_STACK_WANT = 0x([0-9A-Fa-f]+), VM_STACK_LEAST = 0x([0-9A-Fa-f]+), "
+                  r"VM_STACK_MARGIN = 0x([0-9A-Fa-f]+);", src)
+    e = re.search(r"constexpr uint32_t ENTRY_STACK_LO = 0x([0-9A-Fa-f]+);", src)
+    return d, (tuple(int(m.group(i), 16) for i in (1, 2, 3)) if m else None), (int(e.group(1), 16) if e else None)
 
 
 def check(binp, mapp, budp, vmh=VMH, a2m=A2MIN, quiet=False):
@@ -117,24 +123,25 @@ def check(binp, mapp, budp, vmh=VMH, a2m=A2MIN, quiet=False):
     for n in sorted(set(want) & set(ledger)):
         if want[n] != ledger[n]:
             bad.append(f"{n} is {ledger[n]} bytes in bank 0, {budp} says {want[n]} ({ledger[n] - want[n]:+d})")
-    d, a2 = memory_map(vmh, a2m)
-    if len(d) != 2:
-        bad.append(f"no STACK_TOP and STACK_FLOOR in {vmh}")
+    d, a2, entry = memory_map(vmh, a2m)
+    spare = None
+    if len(d) != 3:
+        bad.append(f"no STACK_WANT, STACK_LEAST and STACK_MARGIN in {vmh}")
     else:
-        top, floor = d["STACK_TOP"], d["STACK_FLOOR"]
-        if org + b0 > floor:
-            bad.append(f"bank 0 ends at ${org + b0:04X}, over the C stack's floor (STACK_FLOOR ${floor:04X}, "
-                       f"{vmh}): move code into a `segment`, or lower the floor (D31)")
-        if stub_top != top:
-            shown = "nowhere it can be read" if stub_top is None else f"${stub_top:04X}"
-            bad.append(f"the stub starts S at {shown}; {vmh}'s STACK_TOP is ${top:04X}")
-        if a2 is None:
-            bad.append(f"no VM_STACK_TOP and VM_STACK_FLOOR in {a2m}")
-        elif a2 != (top, floor):
-            bad.append(f"a2min's tripwire has top ${a2[0]:04X}, floor ${a2[1]:04X}; "
-                       f"{vmh} says ${top:04X}, ${floor:04X}")
+        want = tuple(d[k] for k in STACK_SIZES)
+        if a2 is None or entry is None:
+            bad.append(f"no VM_STACK_WANT, VM_STACK_LEAST, VM_STACK_MARGIN and ENTRY_STACK_LO in {a2m}")
+        elif a2 != want:
+            bad.append(f"a2min's stack sizes are " + ", ".join(f"${v:04X}" for v in a2) +
+                       f"; {vmh} says " + ", ".join(f"${v:04X}" for v in want))
+        else:
+            spare = entry - ((org + b0 + 0xFF) & ~0xFF) - d["STACK_WANT"]
+            if spare < 0:
+                bad.append(f"bank 0 ends at ${org + b0:04X}: a2min's bank 0 has no room for all of "
+                           f"STACK_WANT under its entry stack at ${entry:04X} ({spare:+d}): move code "
+                           f"into a `segment` (D31)")
     if not quiet:
-        room = f", {d['STACK_FLOOR'] - org - b0} under the stack's floor" if len(d) == 2 else ""
+        room = f", {spare} to spare over the whole C stack" if spare is not None else ""
         print(f"bank-gate: {b0} bytes in bank 0 (committed: {budget}){room}; "
               f"{len(lib)} runtime routines, {sum(lib.values())} bytes; "
               f"{len(ledger)} other symbols, {sum(ledger.values())} bytes")
@@ -192,15 +199,15 @@ def self_test(binp, mapp, budp):
         with open(m, "w") as f:
             f.write(open(mapp).read() + f"{org + 0x101:06X} planted\n")
         expect("a symbol new to bank 0", binp, m, budp, "new in bank 0: planted")
-        floor = re.search(r"#define STACK_FLOOR +0x[0-9A-F]+U", open(VMH).read()).group(0)
-        top = re.search(r"#define STACK_TOP +0x[0-9A-F]+U", open(VMH).read()).group(0)
-        low = copy(VMH, "low.h", floor, re.sub(r"0x[0-9A-F]+U", f"0x{org + b0 - 1:04X}U", floor))
-        expect("bank 0 over the stack's floor", binp, mapp, budp, "over the C stack's floor", vmh=low)
-        moved = copy(VMH, "top.h", top, re.sub(r"0x[0-9A-F]+U", "0xBEFFU", top))
-        expect("a stub whose S is not STACK_TOP", binp, mapp, budp, "the stub starts S", vmh=moved)
-        a2 = re.search(r"VM_STACK_FLOOR = 0x[0-9A-F]+;", open(A2MIN).read()).group(0)
-        a2m = copy(A2MIN, "a2min.cpp", a2, re.sub(r"0x[0-9A-F]+", "0x6F00", a2))
-        expect("a2min's tripwire on another floor", binp, mapp, budp, "a2min's tripwire", a2m=a2m)
+        want = re.search(r"#define STACK_WANT +0x[0-9A-F]+U", open(VMH).read()).group(0)
+        big = copy(VMH, "want.h", want, re.sub(r"0x[0-9A-F]+U", "0x9000U", want))
+        a2w = re.search(r"VM_STACK_WANT = 0x[0-9A-F]+,", open(A2MIN).read()).group(0)
+        a2big = copy(A2MIN, "a2want.cpp", a2w, re.sub(r"0x[0-9A-F]+", "0x9000", a2w))
+        expect("bank 0 with no room for the whole stack", binp, mapp, budp, "no room for all of STACK_WANT",
+               vmh=big, a2m=a2big)
+        margin = re.search(r"#define STACK_MARGIN +0x[0-9A-F]+U", open(VMH).read()).group(0)
+        thin = copy(VMH, "margin.h", margin, re.sub(r"0x[0-9A-F]+U", "0x0100U", margin))
+        expect("vm.h's margin not a2min's", binp, mapp, budp, "a2min's stack sizes", vmh=thin)
         # The real plant: a struct assignment in data.c links ~MOVE.
         src = os.path.join(t, "src")
         shutil.copytree("target/vm/c", src)

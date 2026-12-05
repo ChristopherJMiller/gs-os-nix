@@ -640,7 +640,7 @@
 
         # The C stack's checks are never too late (docs/VM.md "The C stack"):
         # the deepest program of each kind runs with its stack starting at
-        # every 64-byte step from over its own depth down to STACK_MIN, under
+        # every 64-byte step from over its own depth down to the margin, under
         # a2min's tripwire, and must answer or E_NOMEM every time; a VM with
         # the old margin must fail.
         stack-stress = pkgs.runCommandCC "check-stack-stress"

@@ -29,10 +29,12 @@ bank 0
          globals: value stack (4 KB), RSTACK (320 × 4 B), FSTACK (256 × 4 B), CATCH (12),
                   CTAB (2 KB), CHUNK_INFO (256 × 4 B), the window table (64 sets × 2 ways × 8 B),
                   the harness block `hb` (256 B, below)
-         ...                             bank 0's room to grow, up to the floor
-  $7000  STACK_FLOOR                     nothing at or under it is the C stack's
-  $BFFF  C stack, growing down           20 KB: frames and direct-page locals, checked
-                                         at STACK_MIN ($7400)
+         ...                             free, then the C stack: the largest block the
+                                         Memory Manager has, up to 20 KB (below; under
+                                         a2min, $6200-$B1FF), S from its top, checked at
+                                         its floor + 1 KB
+  $BC00  the entry stack                 a2min's: 1 KB, where omf2bin's stub starts S
+                                         ($BFFF); the VM moves to its own block at once
   $C000  never used: slot I/O, the card at $C0nX, then language-card RAM/ROM
 
 bank 4+ further code segments        ORCA/C `segment "prims";` etc., placed by omf2bin:
@@ -160,13 +162,23 @@ level, as the assembly's did through `jsr run`. `E_NOMEM` when it nears its floo
 
 ### The C stack
 
-The stack is bank 0's top (since 2026-10-27, D31): omf2bin's stub starts S
-at `STACK_TOP` (`$BFFF`, under the I/O page), and nothing at or under
-`STACK_FLOOR` (`$7000`) is the stack's -- under it is bank 0's room to grow,
-then its globals. `stack_check()` -- at every force and call -- refuses
-(`E_NOMEM`) once S is under `STACK_MIN` (`$7400`), which is only safe if
-every path from one check to the next fits in the margin `STACK_MIN` leaves
-above the floor.
+The stack is a block of bank 0 the VM asks the Memory Manager for (plan 2,
+2026-12-05; it was bank 0's fixed top, `$BFFF` down to `$7000`, from
+2026-10-27, D31). `stack_init` (memory.c) finds the largest block bank 0
+has, up to `STACK_WANT` (20 KB), by a binary search of `NewHandle` in
+64-byte steps -- fixed, locked, page-aligned, `attrBank` at bank 0 -- takes
+it, names it in the harness block (`+$B0`, `+$B2`), and `vm_entry` moves S
+to its top; the VM never returns from there, it ends in GS/OS's Quit. Under
+`STACK_LEAST` (8 KB) the VM says so and quits: `a2nix: the C stack needs
+8192 bytes of bank 0, and 4096 are free` (`just a2min-gs stack-least`).
+GS/OS left 33,024 bytes of bank 0 free to a program (EMULATOR.md "For plan
+2"), less what the VM's own bank-0 part takes. `stack_check()` -- at every
+force and call -- refuses (`E_NOMEM`) once S is under `stack_min`, the
+block's floor and `STACK_MARGIN` (1 KB), which is only safe if every path
+from one check to the next fits in the margin. The cost: `stack_check`
+compares with a global where it compared with a constant, and the search
+is a dozen Memory Manager calls a run -- +0.055% over the six benchmarks
+(206,804,027 cycles; with Task 3's change, -0.95% against 208,792,140).
 
 Until then it ran down from `$1FFF` to `$0400`, under the program, over the
 harness's `RESULT`, `DIAG`, flags (`$0330`) and `STATS` (`$0340`), and **the
@@ -189,11 +201,11 @@ two checks (a2min, from each check's S to the lowest S before the next):
 | everything else | under 560 | |
 
 (The frame sizes are read from each function's prologue, `TSC SEC SBC #n
-TCS`, in `cvm.bin`.) So `STACK_MIN` is the floor and 1 KB: a margin over the
+TCS`, in `cvm.bin`.) So `stack_min` is the floor and 1 KB: a margin over the
 682 bytes of the deepest ordinary path. The paths through `float.c` and `toml.c`,
 which have no VM in them and so no checks, call `stack_need(n)` first, at
 each of their five VM-side entries: `FLOAT_STACK` (1,600) and `TOML_STACK`
-(2,600) bytes above `STACK_MIN`. The cost is 1 KB of stack -- a derivation
+(2,600) bytes above `stack_min`. The cost is 1 KB of stack -- a derivation
 nests about 1 KB deep a level -- for a margin that is now measured, not hoped.
 
 **How deep a program can nest**, measured -- the deepest each kind of
@@ -218,19 +230,24 @@ that ending it there too would take ~900 roots, 3.6 KB more of bank 0.
 and `eval-okay-derivation-chain` the last to 16; two mutations put the old
 array sizes back.
 
-Two things hold the floor: a2min's tripwire, which ends any VM run as "C
-stack overflow" if its S goes under the floor (outside page 1, the caller's
-stack) or it writes to bank 0 that is nobody's -- the flags, the gap under
-them, the old stack's `$0400-$1FFF`, and the growth room -- in every run of
-every check; and `scripts/stack-stress.sh` (`just stack-stress`,
-`checks.stack-stress`), which runs the deepest program of each kind with its
-stack starting at every 64-byte step from over its own depth (a2min prints
-every run's lowest S; the start adds the largest `stack_need`) down to
-`STACK_MIN` (`A2MIN_STACK_TOP` patches omf2bin's stub), so that each check
-meets the floor somewhere. Every run must give the answer or `E_NOMEM`. A VM
-built with the old 256-byte margin must fail it, and does: it writes `$6FFF`.
-`scripts/bank-gate.py` holds bank 0's end under the floor, and the stub's S
-and a2min's two numbers to `vm.h`'s.
+Two things hold the floor: a2min's tripwire, which takes the block from the
+harness block when S moves into it and ends any VM run as "C stack
+overflow" if S goes under the floor or the VM writes to bank 0 under it that
+is not the program's -- in every run of every check -- with the ownership
+tripwire behind it (GSOS.md); and `scripts/stack-stress.sh` (`just
+stack-stress`, `checks.stack-stress`), which runs the deepest program of
+each kind with its stack starting at every 64-byte step from over its own
+depth (a2min prints every run's lowest S; the start adds the largest
+`stack_need`) down to the margin, so that each check meets the floor
+somewhere. a2min's `A2MIN_STACK_ROOM=n` does the starting: as the VM moves
+into its block, it lowers S to leave n bytes over the floor. (Stepping the
+block itself, `A2MIN_BANK0_FREE`, cannot: the VM refuses a block under 8 KB,
+and most of these programs go 2 KB deep.) Every run must give the answer or
+`E_NOMEM`. A VM built with the old 256-byte margin must fail it, and does.
+`scripts/bank-gate.py` holds a2min's three sizes to `vm.h`'s, and bank 0's
+end low enough that a2min's bank 0 -- one free run after the program,
+`A2MIN_BANK0_FREE` bytes (default `STACK_WANT`), under the 1 KB entry stack
+the stub starts at `$BFFF` -- holds the whole stack.
 
 ### Speed (D29)
 

@@ -1,8 +1,10 @@
 /* main.c -- entry, the loader, error exit and result reporting.
  *
  * vm_entry is the first function in the first file of the link, so it is the
- * load file's entry point: omf2bin's stub JSLs here in native mode with the
- * stack at STACK_TOP, and RTL returns to a2min's halt. No ORCALib start-up, no OS.
+ * load file's entry point: omf2bin's stub JSLs here in native mode on the
+ * stack it was given. It takes its memory from the Memory Manager -- the
+ * regions, then a bank-0 block for the C stack, to which it moves S -- and
+ * never returns: GS/OS's Quit ends it. No ORCALib start-up.
  */
 #pragma noroot
 #pragma optimize 15
@@ -60,8 +62,15 @@ static void diag_write(void);
  * unset buffer. One run, or M3's loop of them (repl.c), each vm_once. */
 void vm_entry(void)
 {
+    uint16_t top;
     regions_init();
+    top = stack_init();
+    asm {
+        lda top
+        tcs
+    }
     front_entry();
+    vm_quit();
 }
 
 /* One run: the VM's state set up, then a stage, or an image loaded, run and

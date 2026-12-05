@@ -38,14 +38,14 @@ uint16_t stack_ptr(void)
 
 void stack_check(void)
 {
-    if (stack_ptr() < STACK_MIN) nomem();
+    if (stack_ptr() < stack_min) nomem();
 }
 
-/* Before a path that goes deeper than STACK_MIN's margin with no check of its
+/* Before a path that goes deeper than STACK_MARGIN with no check of its
  * own -- float.c and toml.c, which have no VM in them (VM.md "The C stack") */
 void stack_need(uint16_t n)
 {
-    if (stack_ptr() < (uint16_t)(STACK_MIN + n)) nomem();
+    if (stack_ptr() < (uint16_t)(stack_min + n)) nomem();
 }
 
 /* --- forcing ------------------------------------------------------------------------- */

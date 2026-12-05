@@ -27,6 +27,7 @@ uint32_t nursery_base, stage_base, image_base, window_base, scratch_base,
          src_base, front_base, front_out_base, fscratch_base;
 uint16_t young_hi, window_hi, stage_hi;
 void *rset_at;
+uint16_t stack_floor, stack_min;
 
 #define REGION(i) (((volatile uint32_t *)HB_AT(HB_REGION))[(uint16_t)(i)])
 
@@ -62,6 +63,23 @@ _Noreturn void vm_quit(void)
     q.flags = 0;
     gsos_call(0x2029, &q);                      /* Quit: it does not return */
     for (;;) ;
+}
+
+/* v in decimal, by subtraction: a divide would link ~UDIV2 into bank 0, and
+ * the powers of ten are a string literal, which stays with its code */
+#define POW10 ((const uint16_t *)"\x10\x27\xE8\x03\x64\x00\x0A\x00\x01\x00")
+static void say_dec(uint16_t v)
+{
+    const uint16_t *pow10 = POW10;
+    char b[6];
+    uint16_t i, n = 0;
+    uint8_t d;
+    for (i = 0; i < 5; ++i) {
+        for (d = 0; v >= pow10[i]; ++d) v -= pow10[i];
+        if (d || n || i == 4) b[n++] = (char)('0' + d);
+    }
+    b[n] = 0;
+    say(b);
 }
 
 static void say_hex(uint16_t v)
@@ -118,4 +136,37 @@ void regions_init(void)
     asm {
         wdm 0xA2
     }
+}
+
+/* The C stack: the largest block bank 0 has, up to STACK_WANT, by a binary
+ * search of NewHandle in 64-byte steps -- fixed, locked, page-aligned, in
+ * bank 0 -- and at least STACK_LEAST. The block goes in the harness block
+ * (HB_STACK_LO/HI, where a2min's tripwire reads it); its top is returned
+ * for vm_entry to move S to. The Memory Manager need not give the stack the
+ * last of bank 0: what the VM's other users need comes from other banks. */
+uint16_t stack_init(void)
+{
+    uint16_t lo = 0, hi = STACK_WANT / 64 + 1, mid, n;
+    Handle h;
+    while (hi - lo > 1) {
+        mid = (uint16_t)((lo + hi) >> 1);
+        h = NewHandle((uint32_t)mid * 64, vm_uid,
+                      attrBank | attrFixed | attrLocked | attrNoCross | attrPage, 0L);
+        if (_toolErr) hi = mid;
+        else { DisposeHandle(h); lo = mid; }
+    }
+    n = (uint16_t)(lo * 64);
+    if (n < STACK_LEAST) {
+        say("a2nix: the C stack needs 8192 bytes of bank 0, and ");
+        say_dec(n);
+        say(" are free\r");
+        vm_quit();
+    }
+    h = NewHandle(n, vm_uid, attrBank | attrFixed | attrLocked | attrNoCross | attrPage, 0L);
+    if (_toolErr) vm_quit();                    /* granted a moment ago: never */
+    stack_floor = (uint16_t)(uint32_t)*h;
+    stack_min = (uint16_t)(stack_floor + STACK_MARGIN);
+    *(volatile uint16_t *)HB_AT(HB_STACK_LO) = stack_floor;
+    *(volatile uint16_t *)HB_AT(HB_STACK_HI) = (uint16_t)(stack_floor + n - 1);
+    return (uint16_t)(stack_floor + n - 1);
 }

@@ -644,9 +644,11 @@ a2min.
 
 - **`LOOKUP`**: a decision for Chris ("Next actions" below). (Floats, the
   other, were decided -- soft-float in C -- and are done: [FLOAT.md](FLOAT.md).)
-- **Bank 0** (16,668 bytes, 3,812 under the C stack's floor at `$7000`; 256
-  of them the harness block, page 3's until 2026-12-04, and 62 the
-  regions' bases and tags and the Memory Manager's glue, since 2026-12-05):
+- **Bank 0** (16,691 bytes; 256 of them the harness block, page 3's until
+  2026-12-04, and 66 the regions' bases and tags, the C stack's floor and
+  the Memory Manager's glue, since 2026-12-05. The C stack is a bank-0 block
+  from the Memory Manager now, 20 KB if it can have it: a2min's bank 0
+  leaves 2,560 bytes to spare over all of it, VM.md "The C stack"):
   the value stack (4 KB) and CTAB (2 KB) are the biggest entries in its
   ledger; at fixed addresses in the free `$0400-$1FFF` they would give the
   stack or bank 0 6 KB more, if the access they compile to costs no cycles. (The md5/sha1/sha512 tables do not need

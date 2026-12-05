@@ -97,7 +97,29 @@ case_arena() {
     [ $rc -eq 0 ] && grep -qx 'result: 44000' "$WORK/lines" || { show $rc; return 1; }
 }
 
-ALL=(page3 mm mm-fault regions regions-top nomem arena)
+# The C stack is a bank-0 block the VM asks for (Task 4), as large as it
+# can get up to 20 KB: with 12 KB free the deepest nesting (19 KB) is E_NOMEM
+# (a2min's exit 1, as for any error; the tripwire's is 3),
+# every write inside what the VM owns; with 4 KB, a message and Quit.
+case_stack() {
+    "$NBC" tests/fixtures/eval-okay-deep-nesting.nix -o "$WORK/deep.nbc" || return 1
+    A2MIN_BANK0_FREE=12288 "$A2MIN" --run-nbc "$VM" "$WORK/deep.nbc" > "$WORK/out" 2>&1
+    local rc=$?
+    tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
+    [ $rc -eq 1 ] && grep -qx 'error: E_NOMEM' "$WORK/lines" &&
+        grep -qE '^  stack: lowest S \$[0-9A-F]{4}, [0-9]+ bytes under the top$' "$WORK/lines" ||
+        { show $rc; return 1; }
+}
+case_stack-least() {
+    "$NBC" tests/fixtures/eval-okay-int-compare.nix -o "$WORK/least.nbc" || return 1
+    A2MIN_BANK0_FREE=4096 "$A2MIN" --run-nbc "$VM" "$WORK/least.nbc" > "$WORK/out" 2>&1
+    local rc=$?
+    tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
+    [ $rc -eq 1 ] && grep -qx 'a2nix: the C stack needs 8192 bytes of bank 0, and 4096 are free' "$WORK/lines" ||
+        { show $rc; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do

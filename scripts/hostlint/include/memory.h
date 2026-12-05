@@ -9,10 +9,13 @@ typedef unsigned long LongWord;
 typedef char *Pointer;
 typedef Pointer *Handle;
 extern int _toolErr;
+#define attrBank    0x0001
+#define attrPage    0x0004
 #define attrNoSpec  0x0008
 #define attrNoCross 0x0010
 #define attrFixed   0x4000
 #define attrLocked  0x8000
 Word MMStartUp(void);
 Handle NewHandle(LongWord, Word, Word, Pointer);
+void DisposeHandle(Handle);
 #endif

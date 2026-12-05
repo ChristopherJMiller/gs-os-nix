@@ -126,19 +126,20 @@ extern struct harness hb;
 #define VERB_NO_ALU64    0x02U
 #define VERB_NO_HASH     0x04U   /* SHA-256: HASH_PUSH / HASH_STREAM + HASH_FINAL */
 #define verb_off(bit)    (*(volatile uint8_t *)VERB_MASK_ADDR & (bit))
-/* The C stack is bank 0's top, above the program (VM.md "The C stack", D31):
- * omf2bin's stub starts S at STACK_TOP, and nothing under STACK_FLOOR is the
- * stack's -- under it is bank 0's room to grow, then its globals. bank-gate
- * holds bank 0's end under STACK_FLOOR, the stub to STACK_TOP, and a2min's
- * tripwire to both. */
-#define STACK_TOP        0xBFFFU
-#define STACK_FLOOR      0x7000U
-#define STACK_MIN        0x7400U    /* the C stack (S) must stay above this at every check,
-                                       which leaves 1 KB above STACK_FLOOR: the deepest
-                                       stack measured between two checks is 682 bytes
-                                       (a fixed-output derivation; VM.md "The C stack").
-                                       Deeper paths ask for their own room: stack_need */
-_Static_assert(STACK_MIN - STACK_FLOOR == 0x0400U, "1 KB over the deepest path between two checks");
+/* The C stack is a block of bank 0 the Memory Manager grants (VM.md "The C
+ * stack", D31; memory.c stack_init): the largest it has, up to STACK_WANT,
+ * and at least STACK_LEAST or the VM says so and quits. S runs down from its
+ * top; stack_floor is its first byte. bank-gate holds a2min's copies of the
+ * three sizes to these. */
+#define STACK_WANT       0x5000U    /* 20 KB: the deepest program measured needs 19.4 KB */
+#define STACK_LEAST      0x2000U    /* 8 KB: under it, a message and Quit */
+#define STACK_MARGIN     0x0400U    /* S must stay above stack_floor + this at every check,
+                                       which leaves 1 KB: the deepest stack measured
+                                       between two checks is 682 bytes (a fixed-output
+                                       derivation; VM.md "The C stack"). Deeper paths
+                                       ask for their own room: stack_need */
+extern uint16_t stack_floor, stack_min;   /* memory.c: the block's start; + STACK_MARGIN */
+uint16_t stack_init(void);          /* memory.c: the block, its top returned */
 #define FLOAT_STACK      1600U      /* float.c's parsing and formatting, under one call:
                                        f_strtod's frame alone is 1,068 bytes, g_digits' 1,038 */
 #define TOML_STACK       2600U      /* tm_parse: 32 nested arrays or tables, then f_strtod */
@@ -481,7 +482,7 @@ void print_result(void);            /* print.c: if PRINT_ADDR, the answer as a2m
 uint16_t gsos_call(uint16_t num, void *pb);   /* gsos.c: a GS/OS call through the stack entry; its error */
 void vm_once(void);                 /* main.c: one run -- a stage, or an image loaded, run and printed */
 void front_entry(void);             /* repl.c: one run, or M3's loop of them (FRONT_REPL) */
-void stack_need(uint16_t n);        /* E_NOMEM unless n bytes more than STACK_MIN are free */
+void stack_need(uint16_t n);        /* E_NOMEM unless n bytes more than stack_min are free */
 
 /* --- gc.c: the nursery collector --------------------------------------------------- */
 void gc_collect(void);

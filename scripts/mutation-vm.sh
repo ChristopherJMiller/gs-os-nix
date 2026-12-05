@@ -1142,6 +1142,16 @@ mutate "regions: the collector stages into the nursery" memory.c \
 mutate "regions: the remembered set over the window ring" memory.c \
        's/^    rset_at   = (void \*)(YOUNG_TAG | RSET_BASE);$/    rset_at   = (void *)(YOUNG_TAG | window_base);/'
 
+# The C stack (memory.c stack_init, main.c vm_entry; plan 2): a bank-0 block
+# the VM asks for, the largest up to 20 KB, S moved to its top.
+# eval-okay-deep-nesting goes 19 KB deep.
+mutate "stack: its top one past the block" memory.c \
+       's/^    return (uint16_t)(stack_floor + n - 1);$/    return (uint16_t)(stack_floor + n);/'
+mutate "stack: the search keeps its first fit" memory.c \
+       's/^        else { DisposeHandle(h); lo = mid; }$/        else { DisposeHandle(h); lo = mid; break; }/'
+mutate "stack: S never moved to the block" main.c \
+       '/^    asm {$/,/^    }$/ s/^        tcs$/        nop/'
+
 # The printer (print.c, COMPILER.md "Stage 4"): A2MIN_PRINT=1 holds what the VM
 # prints to what a2min prints, in every mode; eval-okay-print-rules shows each
 # rule in its answer.
