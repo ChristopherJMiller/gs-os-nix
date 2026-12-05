@@ -1,0 +1,6 @@
+# The launcher with a volume A2NIX in the second drive and no CVM on it
+# (`just a2gs-repl-boot`; plan 2, Task 9): GetFileInfo says no such file,
+# and launch.c says so -- a QuitGS would have GS/OS's "system error $0046
+# occurred while trying to run the next application" instead.
+wait-text "a2nix: cannot launch /A2NIX/CVM: error \$0046" --timeout 120   # file not found
+shot $OUT/nofile.png

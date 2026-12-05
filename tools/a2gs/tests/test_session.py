@@ -73,6 +73,14 @@ def test_disk_copied_writable(tmp_path, monkeypatch):
     assert stat.S_IMODE(copy.stat().st_mode) == 0o644
 
 
+def test_env_headless_needs_no_display():
+    # -video none still has SDL open the desktop's display: with none to
+    # give, MAME exits at start ("The video driver did not add any displays")
+    desk = {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}
+    assert session.mame_env(desk, ctl=Path("/c"))["SDL_VIDEODRIVER"] == "dummy"
+    assert "SDL_VIDEODRIVER" not in session.mame_env(desk, ctl=Path("/c"), window=True)
+
+
 def test_env_names_card_slot():
     assert session.mame_env({}, ctl=Path("/c"), card_slot=4)["A2GS_CARD_SLOT"] == "4"
     assert "A2GS_CARD_SLOT" not in session.mame_env({}, ctl=Path("/c"), card_slot=None)

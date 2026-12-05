@@ -484,6 +484,12 @@ a2gs-selftest:
 a2gs-proof:
     ./scripts/a2gs-proof.sh
 
+# The IIgs boots into our REPL (plan 2, Task 9): GS/OS, the launcher on the
+# release's disk, the VM on /A2NIX in the second drive; with the card, without
+# it, and with no second disk. 77 without the ROM.
+a2gs-repl-boot:
+    ./scripts/a2gs-repl-boot.sh
+
 # What plan 2 needs: what GS/OS gives a program (target/a2gs/probe.c) and the
 # boot disk's room for the VM. 77 without the ROM.
 a2gs-probe:

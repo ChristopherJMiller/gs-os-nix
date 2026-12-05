@@ -206,12 +206,14 @@ def cmd_wait_text(args) -> int:
     w0 = time.monotonic()
     while True:
         mode, rows, t = screen_of(s)
-        if mode in ("text40", "text80") and pattern.search("\n".join(rows)):
+        # the screen as `a2gs text` prints it, each row without its trailing
+        # blanks: `$` ends what is seen
+        screen = "\n".join(r.rstrip() for r in rows)
+        if mode in ("text40", "text80") and pattern.search(screen):
             return 0
         if t - t0 > timeout or time.monotonic() - w0 > cap:
             why = (f"{timeout:g} emulated seconds passed" if t - t0 > timeout
                    else f"the wall-clock cap of {cap:g} s passed at {t - t0:.1f} emulated seconds")
-            screen = "\n".join(r.rstrip() for r in rows)
             raise Fail(f"no {args.regex!r} on the screen: {why} (at {t:.2f} s, mode {mode})\n{screen}")
         time.sleep(0.05)
 

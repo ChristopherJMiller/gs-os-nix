@@ -52,6 +52,27 @@
           cp probe.aligned $out/probe
         '';
         a2gs-disk-probe = self'.mkA2gsDisk { name = "probe"; start = self'.a2gs-probe + "/probe"; };
+        # The IIgs boots into our REPL (plan 2, Task 9; `just a2gs-repl-boot`):
+        # the launcher (target/a2gs/launch.c) is `Start` on the release's
+        # System.Disk, and QuitGS'es to the VM, on a volume of its own in the
+        # second drive -- 520 blocks, more than the boot disk has free.
+        a2gs-launch = pkgs.runCommand "a2gs-launch" { nativeBuildInputs = [ self'.orca-toolchain ]; } ''
+          cp ${./target/a2gs/launch.c} launch.c
+          orcacc -o launch launch.c
+          orcalink -o launch launch
+          mkdir -p $out
+          cp launch $out/
+        '';
+        a2gs-disk-repl = self'.mkA2gsDisk { name = "repl"; start = self'.a2gs-launch + "/launch"; };
+        mkA2gsVolume = self'.callPackage ./nix/lib/mkA2gsVolume.nix { };
+        a2gs-disk-vm = self'.mkA2gsVolume {
+          name = "vm";
+          volume = "A2NIX";
+          files = {
+            "CVM#B3DB03" = self'.cvm + "/cvm.omf";
+            "Data/HELLO.TXT#040000" = ./tests/a2gs/data/hello.txt;
+          };
+        };
         # Host-side, test-only fixture generator (D7, D16).
         nbc = self'.callPackage ./nix/pkgs/nbc.nix { };
         # The C toolchain (D18, docs/TOOLCHAIN.md): ORCA/C's official release,
@@ -880,7 +901,8 @@
         inherit (ours) verilated-card mame-a2nix;
         # The emulated IIgs (docs/RUNNING.md, Route 3). apple2gs-roms and a2gs
         # need the ROM in the store: nix/pkgs/apple2gs-roms.nix says how.
-        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs a2gs-proof a2gs-disk-proof a2gs-probe a2gs-disk-probe;
+        inherit (ours) apple2gs-roms gsos-604 a2gs-disk-finder a2gs a2gs-proof a2gs-disk-proof a2gs-probe a2gs-disk-probe
+          a2gs-launch a2gs-disk-repl a2gs-disk-vm;
         # The test-only fixture generator (D7/D16): `nix run .#nbc -- in.nix -o out.nbc`.
         inherit (ours) nbc;
         # The C toolchain (D18): ORCA/C's release, the harness, and the wrapper

@@ -56,12 +56,18 @@ def mame_argv(mame: str, sdir: Path, ram: str, card_slot: int | None, disks: lis
     return argv
 
 
-def mame_env(env: dict[str, str], ctl: Path, card_slot: int | None = None) -> dict[str, str]:
+def mame_env(env: dict[str, str], ctl: Path, card_slot: int | None = None,
+             window: bool = False) -> dict[str, str]:
     """MAME's environment: the caller's, less LD_LIBRARY_PATH (the owner's
     login points it at a host alsa-lib built for a newer glibc, and MAME
     dies at start: GLIBC_2.43 not found), plus where the commands are and
-    the card's slot (harness.lua watches its registers)."""
+    the card's slot (harness.lua watches its registers). Headless, SDL's
+    dummy video: `-video none` still has SDL open the desktop's display,
+    and with none to give -- a locked or sleeping screen -- MAME exits at
+    start ("The video driver did not add any displays", plan 2, Task 9)."""
     out = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "A2GS_CARD_SLOT")}
+    if not window:
+        out["SDL_VIDEODRIVER"] = "dummy"
     out["A2GS_CTL"] = str(ctl)
     if card_slot is not None:
         out["A2GS_CARD_SLOT"] = str(card_slot)
@@ -148,7 +154,7 @@ def start(name: str, ram: str, card_slot: int | None, disks: list[Path], window:
                      os.environ["A2GS_ROMPATH"], os.environ["A2GS_LUA"])
     (sdir / "argv").write_text("\n".join(argv) + "\n")
     with open(sdir / "mame.log", "wb") as log:
-        p = subprocess.Popen(argv, env=mame_env(dict(os.environ), sdir / "ctl", card_slot), cwd=sdir,
+        p = subprocess.Popen(argv, env=mame_env(dict(os.environ), sdir / "ctl", card_slot, window), cwd=sdir,
                              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                              start_new_session=True)
     (sdir / "pid").write_text(f"{p.pid}\n")

@@ -1,0 +1,6 @@
+# The launcher alone (`just a2gs-repl-boot`; plan 2, Task 9): .#a2gs-disk-repl
+# with no volume in the second drive. launch.c asks GetFileInfo before it
+# quits to /A2NIX/CVM -- a QuitGS would have GS/OS ask for the disk instead
+# -- and says why it cannot launch the VM on .CONSOLE, the text screen on.
+wait-text "a2nix: cannot launch /A2NIX/CVM: error \$0045" --timeout 120   # volume not found
+shot $OUT/nodisk.png

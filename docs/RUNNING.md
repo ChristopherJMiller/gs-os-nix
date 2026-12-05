@@ -199,7 +199,7 @@ name, of letters, digits, `.`, `_` and `-`, never a path):
 | `a2gs type TEXT` | type through MAME's natural keyboard: `\r` (or `\n`) is Return, `\t` Tab, `\e` Esc, `\\` a backslash. `a2gs type '{ a = 1; }\r'` |
 | `a2gs key CHORD...` | press keys, in turn: `a2gs key Ctrl+OpenApple+Esc`, `a2gs key Down Down Return`. Names: `Return Esc Tab Delete Space Left Right Up Down Ctrl OpenApple Option Shift Reset`, letters, digits |
 | `a2gs text [--raw]` | the text screen, decoded (40 or 80 columns, MouseText as `░`); in a graphics mode it fails, saying which, unless `--raw` |
-| `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines); `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
+| `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines, each without its trailing blanks, as `a2gs text` prints it); `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
 | `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
 | `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
 | `a2gs ports` | MAME's input fields, for `keys.py`'s table |

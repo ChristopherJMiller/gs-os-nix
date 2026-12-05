@@ -1,0 +1,16 @@
+# The IIgs boots into our REPL (`just a2gs-repl-boot`; plan 2, Task 9):
+# GS/OS 6.0.4 boots .#a2gs-disk-repl, whose Start (target/a2gs/launch.c)
+# QuitGS'es to /A2NIX/CVM on .#a2gs-disk-vm in the second drive. The VM opens
+# .CONSOLE, finds the card through $C02D (or, run with --no-card, does not,
+# and hashes on the CPU), and answers. The hash is the host's:
+# printf abc | sha256sum.
+wait-text "(?m)^a2nix REPL: [0-9]+ bytes of C stack" --timeout 180
+shot $OUT/banner.png
+type "1 + 2\r"
+wait-text "(?m)^3$"
+type "builtins.hashString \"sha256\" \"abc\"\r"
+wait-text "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+shot $OUT/answers.png
+key Ctrl+D
+sleep 5                 # the machine still answers: GS/OS's Quit path
+status

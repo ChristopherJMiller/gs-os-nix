@@ -77,3 +77,15 @@ def test_a_script_can_type_a_leading_dash(tmp_path, monkeypatch):
     _session_dir(tmp_path, monkeypatch)
     rc, out = cli.in_process("t")(["type", "--", "-1\\r"])
     assert rc == 1 and "not running" in out, out    # past argparse, to the (absent) machine
+
+
+def test_wait_text_matches_the_screen_as_seen(monkeypatch):
+    # A row is 80 columns, blanks after its text, as `a2gs text` prints it
+    # stripped: `(?m)^3$` is an answer alone on its line (plan 2, Task 9).
+    import types
+    rows = ["nix> 1 + 2".ljust(80), "3".ljust(80), "nix>".ljust(80)]
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=0.0))
+    monkeypatch.setattr(cli, "screen_of", lambda s: ("text80", rows, 0.0))
+    args = types.SimpleNamespace(regex="(?m)^3$", timeout="0", wall_cap="0", name="t")
+    assert cli.cmd_wait_text(args) == 0

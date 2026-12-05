@@ -230,3 +230,42 @@ on the emulated IIgs (8 MB: `TotalMem` 8,519,680, `FreeMem` 8,173,744,
   can put it on a disk of its own (`a2gs start --disk boot --disk vm`, an
   empty 800 KB volume in `flop4`), or build the boot volume fresh rather
   than by deleting from the release's.
+
+### The IIgs boots into our REPL (2026-12-05)
+
+`just a2gs-repl-boot` (plan 2, Task 9): GS/OS 6.0.4 boots `.#a2gs-disk-repl`,
+the release's `System.Disk` with `Start` replaced by `target/a2gs/launch.c`,
+which `QuitGS`es to `/A2NIX/CVM` -- the VM's load file, `cvm.omf`, the very
+file every route-0 gate runs, on `.#a2gs-disk-vm`, a fresh 800 KB volume
+(`nix/lib/mkA2gsVolume.nix`) in the second drive. With the card in slot 4,
+and again with none (the hash on the CPU), the VM opens `.CONSOLE` and
+answers `1 + 2` and `builtins.hashString "sha256" "abc"` as the host does;
+Ctrl-D quits it, and GS/OS puts up its System 6 Program Launcher.
+
+- **To the banner**: 45.5 emulated seconds after power-on, 6.8 s of wall
+  time headless (`-nothrottle`). The proof program's first line came at
+  30.5: most of the difference is GS/OS reading the VM's 533 blocks from
+  the second floppy. The whole case, boot to Ctrl-D, is ~8 s of wall time.
+- **What GS/OS granted**: `a2nix REPL: 20480 bytes of C stack` -- the whole
+  `STACK_WANT`, from the 33 KB of bank 0 the Memory Manager has free; the
+  nine regions and the load file's thirteen segments from the 8 MB
+  machine's other banks, wherever it chose. The VM's own a2min model of
+  GS/OS -- the launch's DBR `$00`, the Memory Manager, `.CONSOLE` with no
+  shell, the Your Card slot -- held: nothing the VM does needed changing
+  between a2min and MAME.
+- **A `QuitGS` to a pathname never fails to its caller.** GS/OS owns any
+  failure once it has the pathname: with no volume in the drive it asks
+  for one ("Please insert the disk: A2NIX", Cancel or OK; Esc does not
+  dismiss it), and with no file it says "Sorry, system error $0046 occurred
+  while trying to run the next application", offering to return to the
+  launching application -- the launcher, which would quit to it again. So
+  `launch.c` asks `GetFileInfo` first, and says why on `.CONSOLE`:
+  `error $0045` (no volume) and `error $0046` (no file) are the two cases
+  the script runs.
+- **The harness, twice.** MAME headless (`-video none`) still had SDL open
+  the desktop's display, and with a locked screen it had none to give: MAME
+  exited at start ("The video driver did not add any displays") -- plan 1's
+  proof too. A headless session now runs SDL's dummy video driver. And
+  `wait-text` matched the raw rows, 80 columns with their trailing blanks,
+  so `(?m)^3$` never matched a `3` alone on its line, though the failure
+  printed the rows stripped; it matches the screen as `a2gs text` prints it.
