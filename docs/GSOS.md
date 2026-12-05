@@ -81,7 +81,7 @@ number and the parameter block pushed), from a few lines of `asm` in
 `PDosInt`, a library routine that would land in bank 0. The parameter
 blocks are on the C stack; a file's bytes are read straight into the nursery
 string that will hold them, so `readFile` copies nothing twice. The byte at
-`$0334` (`GSOS_ADDR`, beside the harness flags) says whether GS/OS is there
+`+$34` of the harness block (`GSOS_ADDR`, beside the other flags; VM.md) says whether GS/OS is there
 to answer: 0, and each builtin is `E_GSOS` by name as before.
 
 ## a2min's GS/OS (simulation only)

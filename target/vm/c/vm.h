@@ -28,11 +28,34 @@
 #include <setjmp.h>
 #include "opcodes.h"
 
-/* --- the memory map (docs/VM.md) ------------------------------------------------ */
-#define RESULT_ADDR      0x0300UL   /* 4-byte pointer to the result object */
-#define DIAG_ADDR        0x0310UL   /* the VM's state on error, see diag_write() */
-#define RESULT_STAT_ADDR 0x0320UL   /* $01 done, $FF error */
-#define RESULT_ERR_ADDR  0x0321UL
+/* --- the harness block (docs/VM.md, BYTECODE.md "The harness") ------------------ */
+/* What a2min and the VM say to each other: the answer, the state on error, the
+ * flags a run is made with, the phase counters, and (plan 2) where the VM's
+ * regions and C stack are. It was page 3 ($0300-$03FF) until 2026-12-04; on the
+ * IIgs page 3 is GS/OS's and ProDOS 8's, and nothing the VM does may write it.
+ * Now it is 256 bytes of the VM's own globals (main.c), at the offsets page 3
+ * had, which a2min finds by the signature at $E0. Its static values are what a
+ * machine with no a2min needs: GS/OS's file calls on, the REPL, its own printing
+ * (on the IIgs the VM is launched, and nobody sets a flag). a2min writes every
+ * flag before each run. A flag is an absolute access to a global: `LDA abs`,
+ * where page 3's constant address was an indirect long through the direct page. */
+struct harness {
+    uint8_t io[0x34];       /* RESULT $00, DIAG $10, STAT $20, flags $30-$33 */
+    uint8_t dflt[4];        /* $34 GSOS, $35 MATURE_STRESS, $36 FRONT_MODE, $37 PRINT */
+    uint8_t more[0xA8];     /* $38 SRC_LEN, $40 STATS, $70 HB_REGION, $B0 HB_STACK_* */
+    char    sig[8];         /* $E0 "A2NIXHB1" */
+    uint8_t rest[0x18];
+};
+_Static_assert(sizeof(struct harness) == 0x100, "the harness block is 256 bytes, page 3's layout");
+extern struct harness hb;
+#define HB_AT(off)       ((uint32_t)&hb + (off))
+#define RESULT_ADDR      HB_AT(0x00)   /* 4-byte pointer to the result object */
+#define DIAG_ADDR        HB_AT(0x10)   /* the VM's state on error, see diag_write() */
+#define RESULT_STAT_ADDR HB_AT(0x20)   /* $01 done, $FF error */
+#define RESULT_ERR_ADDR  HB_AT(0x21)
+#define HB_REGION        0x70          /* 16 x u32: the regions' bases (plan 2, Task 3) */
+#define HB_STACK_LO      0xB0          /* u16: the C stack's block (plan 2, Task 4) */
+#define HB_STACK_HI      0xB2
 /* Phase counters, written beside DIAG at exit and printed by a2min.
  *
  * They exist because three separate performance questions this VM raised were
@@ -44,14 +67,12 @@
  *
  * Every counter sits on a cold path -- a collection, a promotion, a window
  * copy, a thunk force -- so none of them is on the dispatch loop. */
-#define STATS_ADDR       0x0340UL   /* 9 x u32, live -- see the note above */
+#define STATS_ADDR       HB_AT(0x40)   /* 9 x u32, live -- see the note above */
 #define STATS_N          9
-/* Counted IN PLACE, at a fixed address, rather than in globals copied out at
+/* Counted IN PLACE, in the harness block, rather than in globals copied out at
  * exit. The first version did the latter and was useless for the one run that
  * mattered: a program stopped by the cycle budget never reaches the copy, so
- * the counters printed as zero exactly when they were needed. A volatile
- * absolute increment costs the same as a global one here (both are bank 0), so
- * there is nothing to trade away. */
+ * the counters printed as zero exactly when they were needed. */
 #define STAT(i)          (*(volatile uint32_t *)(STATS_ADDR + 4UL * (i)))
 #define ST_COLLECT       STAT(0)    /* collections */
 #define ST_BARRIER       STAT(1)    /* of those, forced by a FULL remembered set */
@@ -66,20 +87,21 @@
 /* The harness flags. The first two were at $0BF0, which was inside the C stack's
  * range then ($0400..$1FFF): a deep enough recursion would have overwritten them,
  * silently turning GC stress off or a masked verb back on -- the second of
- * which would quietly corrupt a measurement. $0330 is below the stack floor. */
-#define GC_STRESS_ADDR   0x0330UL   /* a2min sets it: collect at every boundary */
-#define VERB_MASK_ADDR   0x0331UL   /* a2min sets it: verbs to refuse and do on the CPU
+ * which would quietly corrupt a measurement. They are in the VM's globals now,
+ * which the C stack cannot reach. */
+#define GC_STRESS_ADDR   HB_AT(0x30)   /* a2min sets it: collect at every boundary */
+#define VERB_MASK_ADDR   HB_AT(0x31)   /* a2min sets it: verbs to refuse and do on the CPU
                                        instead, so checks.verb-economics can price each
                                        one on a real program (docs/CARD-ISA.md) */
-#define RSET_LIMIT_ADDR  0x0332UL   /* a2min sets it: shrink the remembered set to this
+#define RSET_LIMIT_ADDR  HB_AT(0x32)   /* a2min sets it: shrink the remembered set to this
                                        many entries (0 = RSET_N), so the tests can make
                                        it fill -- the one path a normal run never takes */
-#define RESERVE_STRESS_ADDR 0x0333UL /* a2min sets it: every nursery_reserve() collects,
+#define RESERVE_STRESS_ADDR HB_AT(0x33) /* a2min sets it: every nursery_reserve() collects,
                                        needed or not -- so each call site's claim that
                                        nothing live is in a C local is actually tested */
-#define GSOS_ADDR        0x0334UL   /* a2min sets it: GS/OS answers the file calls (GSOS.md);
+#define GSOS_ADDR        HB_AT(0x34)   /* a2min sets it: GS/OS answers the file calls (GSOS.md);
                                        0, and the builtins that need it are E_GSOS by name */
-#define FRONT_MODE_ADDR  0x0336UL   /* a2min sets it: 0 run the image at IMAGE_BASE; FRONT_LEX
+#define FRONT_MODE_ADDR  HB_AT(0x36)   /* a2min sets it: 0 run the image at IMAGE_BASE; FRONT_LEX
                                        the source's tokens, FRONT_CST its syntax tree,
                                        FRONT_AST its AST, FRONT_COMPILE its image;
                                        FRONT_RUN compiles it and runs the image;
@@ -93,10 +115,10 @@
 #define FRONT_RUN        5
 #define FRONT_REPL       6          /* M3: lines read from standard input, each compiled,
                                        run and printed (repl.c) */
-#define PRINT_ADDR       0x0337UL   /* a2min sets it: the VM prints its answer to standard
+#define PRINT_ADDR       HB_AT(0x37)   /* a2min sets it: the VM prints its answer to standard
                                        output itself, as a2min does (print.c) */
-#define SRC_LEN_ADDR     0x0338UL   /* a2min sets it: the source's length (u16), at SRC_BASE */
-#define MATURE_STRESS_ADDR 0x0335UL /* a2min sets it: k, and every k-th promotion is followed
+#define SRC_LEN_ADDR     HB_AT(0x38)   /* a2min sets it: the source's length (u16), at SRC_BASE */
+#define MATURE_STRESS_ADDR HB_AT(0x35) /* a2min sets it: k, and every k-th promotion is followed
                                        by a collection of mature space, needed or not -- with
                                        GC stress, every fixture tests the moving collector */
 #define VERB_NO_LOOKUP   0x01U

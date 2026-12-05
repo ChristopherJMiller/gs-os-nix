@@ -300,7 +300,7 @@ name, so the scoreboard shows which primop would move the most tests.
 | `$12` | `substring` | 3 | `start len str`; clamps like Nix; negative `start` → `E_INDEX` |
 | `$13` | `toString` | 1 | `STRING` as is; `INT` in decimal; `BOOL` → `"1"`/`""`; `NULL` → `""`; `LIST` → elements joined by spaces |
 | `$14` | `concatStringsSep` | 2 | `sep list` |
-| `$15` | `throw` | 1 | forces the message; aborts with `E_THROW`, the `STRING` pointer at `$0300` |
+| `$15` | `throw` | 1 | forces the message; aborts with `E_THROW`, the `STRING` pointer in `RESULT` |
 | `$16` | `abort` | 1 | as `throw`, `E_ABORT` |
 | `$17` | `seq` | 2 | forces `a`, returns `b` |
 | `$18` | `deepSeq` | 2 | deep-forces `a`, returns `b` |
@@ -356,7 +356,7 @@ name, so the scoreboard shows which primop would move the most tests.
 | `$4B` | `toPath` | 1 | Nix's `coerceToPath`: coerced as `"${}"` does but with a path as its text (no store copy), which must start with `/` (`E_TYPE` otherwise), made canonical (`path_join`); a `STRING`, with the argument's context |
 | `$4C` | `match` | 2 | `re s`: libstdc++'s `std::regex_match`, extended syntax ([REGEX.md](REGEX.md)). `re` forced, a string without context (`E_TYPE`), and compiled (`E_REGEX` if invalid, before `s` is forced); then `s`, a string (`E_TYPE`); `null` unless all of it matches, else a list of groups 1.., each a string without context or `null` if it took no part |
 | `$4D` | `split` | 2 | `re s`, as `match`, then a `std::cregex_iterator` over `s`: `[ before groups between groups … after ]`, the pieces without context, or `[ s ]` itself when nothing matches ([REGEX.md](REGEX.md)) |
-| `$4E` | `fetchGit` | 1 | needs GS/OS ([DECISIONS.md](DECISIONS.md) D26): its argument forced, first to last, as Nix forces it before touching anything, then `E_GSOS` with its name in `$0300` |
+| `$4E` | `fetchGit` | 1 | needs GS/OS ([DECISIONS.md](DECISIONS.md) D26): its argument forced, first to last, as Nix forces it before touching anything, then `E_GSOS` with its name in `RESULT` |
 | `$4F` | `fetchMercurial` | 1 | needs GS/OS: as `fetchGit` |
 | `$50` | `fetchTarball` | 1 | needs GS/OS: as `fetchGit` |
 | `$51` | `fetchTree` | 1 | needs GS/OS: as `fetchGit` |
@@ -551,15 +551,17 @@ a -> b   ≡   !a || b
 ## Result reporting (harness contract)
 
 The entry chunk's `RETURN` value is deep-forced, and its **pointer** is written by
-the VM to `$0300`:
+the VM to `RESULT`, the start of the harness block: 256 bytes of the VM's own
+globals, which a2min finds by the signature `A2NIXHB1` at `+$E0` (VM.md
+"Memory map"; it was page 3, `$0300`, until 2026-12-04):
 
 ```
-$0300  value      4-byte pointer to the (deep-forced) result object, HEAP.md layout
-$0320  status     $01 done; $FF error, with the error code at $0321
++$00  value      4-byte pointer to the (deep-forced) result object, HEAP.md layout
++$20  status     $01 done; $FF error, with the error code at +$21
 ```
 
 The harness reads the object graph straight out of the nursery. On `E_THROW` and
-`E_ABORT`, `$0300` holds the message `STRING` instead, and for `E_GSOS` the
+`E_ABORT`, `RESULT` holds the message `STRING` instead, and for `E_GSOS` the
 builtin's name.
 
 Error codes: `E_BADOP $01`, `E_TYPE $02`, `E_DIVZERO $03`, `E_INFREC $04`,

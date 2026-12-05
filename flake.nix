@@ -374,6 +374,23 @@
             grep -q "^REPL SESSION SELF-TEST OK" "$out"
           '';
 
+        # a2min standing in for the IIgs under GS/OS (plan 2, scripts/a2min-gs.sh):
+        # the harness block, the Memory Manager, the launch, the card's slot.
+        a2min-gs = pkgs.runCommandCC "check-a2min-gs"
+          { nativeBuildInputs = [ pkgs.verilator ours.orca-toolchain ours.nbc ]; }
+          ''
+            cp -r ${self}/rtl ${self}/sim ${self}/tests ${self}/target ${self}/scripts .
+            chmod -R +w .
+            patchShebangs scripts
+            verilator --cc --exe --build -j $NIX_BUILD_CORES \
+              -Irtl --top-module a2nix_card \
+              -Wall -Wno-DECLFILENAME \
+              --Mdir build -o a2min \
+              rtl/a2nix_card.v sim/a2min.cpp
+            bash scripts/a2min-gs.sh ./build/a2min nbc ${ours.cvm}/cvm.bin | tee "$out"
+            grep -q "^A2MIN-GS OK" "$out"
+          '';
+
         # The verb gate (DECISIONS.md, CARD-ISA.md): a verb must be justified by a
         # measured comparison against the 65816 doing the same work, or it gets
         # deleted. `just economics` does that card-side on synthetic operands;

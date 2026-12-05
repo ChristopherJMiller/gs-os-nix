@@ -78,13 +78,20 @@ constexpr int CARD_CYCLES_PER_SLOT_ACCESS = 48; // 50 MHz / 1.024 MHz
 constexpr uint32_t RAM_BYTES   = 0x100000;      // 1 MB: banks $00-$0F
 constexpr uint16_t LOAD_ADDR   = 0x2000;
 constexpr uint16_t HALT_ADDR   = 0xFFFE;        // RTS from the entry point lands here
-constexpr uint16_t RESULT      = 0x0300;
+constexpr uint16_t RESULT      = 0x0300;        // the other programs' answer (--run-bin, the self-test, the benches)
 constexpr uint16_t RESULT_STAT = 0x0320;
 constexpr uint16_t SELFTEST_RESULT = 0x0400;    // the native self-test's word table
 constexpr uint32_t NBC_BASE    = 0x030000;      // where --run-nbc places the image: bank 3 (docs/VM.md)
 constexpr size_t   NBC_MAX     = 0xFFF0;
-constexpr uint32_t DIAG        = 0x0310;        // the VM's state on error (target/vm/c/main.c diag_write)
-constexpr uint32_t STATS       = 0x0340;        // phase counters (target/vm/c/main.c stats_write)
+// The VM's harness block (target/vm/c/vm.h struct harness): 256 bytes of its
+// own globals, at the offsets page 3 had until plan 2, found once a run by its
+// signature. Page 3 is GS/OS's on the IIgs; nothing a VM run does writes it.
+uint32_t hb_base = 0;
+constexpr uint32_t HB_RESULT = 0x00, HB_DIAG = 0x10, HB_STAT = 0x20,      // RESULT, DIAG (main.c diag_write), STAT
+                   HB_GC_STRESS = 0x30, HB_VERB_MASK = 0x31, HB_RSET_LIMIT = 0x32, HB_RESERVE_STRESS = 0x33,
+                   HB_GSOS = 0x34, HB_MATURE_STRESS = 0x35, HB_FRONT_MODE = 0x36, HB_PRINT = 0x37,
+                   HB_SRC_LEN = 0x38, HB_FLAGS_END = 0x3A, HB_STATS = 0x40, HB_SIG = 0xE0;
+constexpr char HB_SIGNATURE[] = "A2NIXHB1";
 
 int card_slot = 4;
 // A2MIN_CARD_REFUSE=<verb>: the card answers that verb E_BADVERB, as a card
@@ -212,6 +219,7 @@ extern uint16_t sp_floor;
 extern uint32_t bank0_end;
 extern bool sp_armed;
 [[noreturn]] void stack_overflow(const char *how, uint32_t a);
+[[noreturn]] void page3_write(uint32_t a);
 
 // --- 24-bit memory ---------------------------------------------------------------
 uint8_t rd8(uint32_t a) {
@@ -231,8 +239,9 @@ void wr8(uint32_t a, uint8_t v) {
         return;
     }
     if (a >= RAM_BYTES) die("write outside modelled RAM", a);
+    if (sp_armed && a >= 0x0300 && a < 0x0400) page3_write(a);   // the harness block is the VM's own
     if (sp_armed && a < sp_floor &&
-        ((a >= 0x0330 && a < 0x0340) || (a >= 0x0364 && a < 0x03FE) || (a >= 0x0400 && a < 0x2000) || a >= bank0_end))
+        ((a >= 0x0400 && a < 0x2000) || a >= bank0_end))
         stack_overflow("a write to", a);
     ram[a] = v;
 }
@@ -276,6 +285,16 @@ void dump_trace() { cpu.print_trace(stderr); }
 void stack_overflow(const char *how, uint32_t a) {
     std::printf("error: C stack overflow: %s $%04X, under the VM's stack at $%04X, at pc $%06X (S=$%04X)\n",
                 how, static_cast<unsigned>(a), sp_floor, cpu.pcaddr(), cpu.sp);
+    std::fflush(stdout);
+    std::exit(3);
+}
+
+// Page 3 was the harness's ($0300-$03FF, RESULT to STATS); since plan 2 the
+// block is the VM's own global, and nothing a VM run does writes here -- on
+// the IIgs page 3 is GS/OS's and ProDOS 8's.
+void page3_write(uint32_t a) {
+    std::printf("error: a write to $%04X, page 3, which no VM run touches, at pc $%06X\n",
+                static_cast<unsigned>(a), cpu.pcaddr());
     std::fflush(stdout);
     std::exit(3);
 }
@@ -328,6 +347,23 @@ bool load_image(const char *bin_path, size_t *size_out = nullptr) {
     for (size_t i = 0; i < image.size(); ++i) ram[LOAD_ADDR + i] = image[i];
     bank0_end = LOAD_ADDR + static_cast<uint32_t>(image.size());
     if (size_out) *size_out = image.size();
+    return true;
+}
+
+// The harness block of the program just loaded: exactly one copy of its
+// signature, the block $E0 under it. None is not the VM (or one from before
+// plan 2); two would make every flag a guess.
+bool find_harness(const char *what) {
+    uint32_t found = 0;
+    unsigned n = 0;
+    for (uint32_t a = 0; a + 8 <= RAM_BYTES; ++a)
+        if (ram[a] == 'A' && std::memcmp(&ram[a], HB_SIGNATURE, 8) == 0) { found = a; ++n; }
+    if (n != 1 || found < HB_SIG) {
+        std::fprintf(stderr, "%s: %s the harness block's signature %s; a2min needs exactly one\n",
+                     what, n == 0 ? "no" : "more than one copy of", HB_SIGNATURE);
+        return false;
+    }
+    hb_base = found - HB_SIG;
     return true;
 }
 
@@ -465,9 +501,9 @@ void print_symbol_profile() {
 // masks on mid-run, and STATS, which read 80 MB promoted, before the VM's own
 // check saw it. So a2min stops such a run loudly: S in $0200-$6FFF (page 1 is
 // the caller's stack, which the VM returns to), or a write by the VM to bank
-// 0 that is nobody's -- the flags ($0330-$033F, a2min's alone), the gap
-// over STATS ($0364-$03FD; $03FE holds the caller's S), the old stack
-// ($0400-$1FFF), and the growth room (from the image's end up to the floor).
+// 0 that is nobody's -- page 3 (its own message: the harness block was there
+// until plan 2, and on the IIgs it is GS/OS's), the old stack ($0400-$1FFF),
+// and the growth room (from the image's end up to the floor).
 // Armed once S has been moved up into the VM's stack (the reset seeds it at
 // $01FF). 0: off (other programs). scripts/bank-gate.py holds these two
 // numbers to vm.h's STACK_TOP and STACK_FLOOR, and the stub's to STACK_TOP.
@@ -797,7 +833,10 @@ bool printed_as(const std::string &want) {
 }
 
 int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
-    if (!load_image(vm_path)) return 2;
+    if (!load_image(vm_path) || !find_harness(vm_path)) return 2;
+    // Every flag, so the block's own defaults (the REPL, GS/OS, printing: what
+    // the IIgs runs with, where nobody sets them) never leak into a run.
+    for (uint32_t i = HB_GC_STRESS; i < HB_FLAGS_END; ++i) ram[hb_base + i] = 0;
     sp_floor = VM_STACK_FLOOR;                  // the C VM's stack floor (docs/VM.md)
     sp_low = 0xFFFF;
     // A2MIN_STACK_TOP=<hex>: start the VM's stack there instead of $BFFF, by
@@ -826,13 +865,13 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         period = static_cast<unsigned>(std::strtoul(k, nullptr, 0));
         if (period < 1 || period > 255) { std::fprintf(stderr, "A2MIN_GC_PERIOD must be 1..255\n"); return 2; }
     }
-    ram[0x0330] = gc_stress ? static_cast<uint8_t>(period) : 0;
+    ram[hb_base + HB_GC_STRESS] = gc_stress ? static_cast<uint8_t>(period) : 0;
     // A2MIN_VERB_MASK makes the VM refuse card verbs and do them on the CPU
     // instead (vm.h VERB_*), which is how checks.verb-economics prices a verb on
     // a real program; A2MIN_NO_CARD hides the card altogether, so card_find()
     // comes up empty and promotion falls back to an in-RAM collection.
     if (const char *m = std::getenv("A2MIN_VERB_MASK"))
-        ram[0x0331] = static_cast<uint8_t>(std::strtoul(m, nullptr, 0));
+        ram[hb_base + HB_VERB_MASK] = static_cast<uint8_t>(std::strtoul(m, nullptr, 0));
     if (const char *n = std::getenv("A2MIN_NO_CARD"))
         if (n[0] == '1') card_slot = -1;        // no slot decodes, so the scan finds nothing
     if (const char *r = std::getenv("A2MIN_CARD_REFUSE"); r && *r)
@@ -841,20 +880,20 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     // that it fills: the full-set path collects mid-instruction, which a normal
     // run of the fixtures never reaches, so without this it would go untested.
     if (const char *r = std::getenv("A2MIN_RSET_LIMIT"))
-        ram[0x0332] = static_cast<uint8_t>(std::strtoul(r, nullptr, 0));
+        ram[hb_base + HB_RSET_LIMIT] = static_cast<uint8_t>(std::strtoul(r, nullptr, 0));
     // A2MIN_RESERVE_STRESS=1: every nursery_reserve() in the VM collects, needed
     // or not (vm.h RESERVE_STRESS_ADDR). Each reserve is a mid-instruction
     // collection at a point its caller claims holds nothing live in a C local;
     // this is what tests that claim, the way GC stress tests the boundaries.
     if (const char *r = std::getenv("A2MIN_RESERVE_STRESS"))
-        ram[0x0333] = (r[0] == '1') ? 1 : 0;
+        ram[hb_base + HB_RESERVE_STRESS] = (r[0] == '1') ? 1 : 0;
     // A2MIN_MATURE_STRESS=k: every k-th promotion is followed by a collection
     // of mature space, needed or not (vm.h MATURE_STRESS_ADDR). With GC stress
     // that is every fixture run through the card's moving collector.
     if (const char *m = std::getenv("A2MIN_MATURE_STRESS")) {
         const unsigned k = static_cast<unsigned>(std::strtoul(m, nullptr, 0));
         if (k > 255) { std::fprintf(stderr, "A2MIN_MATURE_STRESS must be 0..255\n"); return 2; }
-        ram[0x0335] = static_cast<uint8_t>(k);
+        ram[hb_base + HB_MATURE_STRESS] = static_cast<uint8_t>(k);
     }
     // A2MIN_MOUNT=<prefix>=<dir>: GS/OS answers the file calls from <dir>,
     // mounted at that pathname prefix (docs/GSOS.md); without it there is no
@@ -869,7 +908,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     // the target's printer held to this one, in every mode a run can be in.
     const char *pr = std::getenv("A2MIN_PRINT");
     const bool target_print = (pr && pr[0] == '1' && (front_mode == 0 || front_mode == 5)) || front_mode == 6;
-    ram[0x0337] = target_print ? 1 : 0;         // --repl: the VM's printing is its only output
+    ram[hb_base + HB_PRINT] = target_print ? 1 : 0;         // --repl: the VM's printing is its only output
     const char *mount = std::getenv("A2MIN_MOUNT");
     if (mount && *mount && !gsos.mount(mount)) { std::fprintf(stderr, "A2MIN_MOUNT must be /prefix=dir\n"); return 2; }
     if (front_mode == 3 || front_mode == 4 || (front_mode == 5 && !gsos.mounts.empty())) gsos.mount("/h=/");
@@ -877,7 +916,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         gsos.rd = [](uint32_t a) { return rd8(a); };
         gsos.wr = [](uint32_t a, uint8_t v) { wr8(a, v); };
         gsos_on = true;
-        ram[0x0334] = gsos.mounts.empty() ? 0 : 1;
+        ram[hb_base + HB_GSOS] = gsos.mounts.empty() ? 0 : 1;
     }
     if (front_mode == 6) {                  // --repl: what is typed, from the file or standard input
         if (nbc_path) {
@@ -887,7 +926,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         } else {
             gsos.console_in.assign(std::istreambuf_iterator<char>(std::cin), std::istreambuf_iterator<char>());
         }
-        ram[0x0336] = front_mode;
+        ram[hb_base + HB_FRONT_MODE] = front_mode;
     } else if (front_mode) {
         std::ifstream f(nbc_path, std::ios::binary);
         if (!f) { std::fprintf(stderr, "cannot open %s\n", nbc_path); return 2; }
@@ -905,9 +944,9 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
             for (size_t i = 0; i < name.size(); ++i) ram[SRC_BASE + 0xFF00 + i] = static_cast<uint8_t>(name[i]);
             ram[SRC_BASE + 0xFF00 + name.size()] = 0;
         }
-        ram[0x0336] = front_mode;
-        ram[0x0338] = static_cast<uint8_t>(src.size());
-        ram[0x0339] = static_cast<uint8_t>(src.size() >> 8);
+        ram[hb_base + HB_FRONT_MODE] = front_mode;
+        ram[hb_base + HB_SRC_LEN] = static_cast<uint8_t>(src.size());
+        ram[hb_base + HB_SRC_LEN + 1] = static_cast<uint8_t>(src.size() >> 8);
     } else {
         std::ifstream f(nbc_path, std::ios::binary);
         if (!f) { std::fprintf(stderr, "cannot open %s\n", nbc_path); return 2; }
@@ -935,7 +974,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         std::fprintf(stderr, "a2min --repl: %llu instructions, %llu CPU cycles; the last line: %u collections, "
                      "%u bytes promoted, %u of mature space; the session: %u of mature space\n",
                      static_cast<unsigned long long>(cpu.instructions), static_cast<unsigned long long>(cpu.cycles),
-                     ram32(STATS), ram32(STATS + 8), ram32(STATS + 32), compacts);
+                     ram32(hb_base + HB_STATS), ram32(hb_base + HB_STATS + 8), ram32(hb_base + HB_STATS + 32), compacts);
         if (!halted) { std::printf("error: did not halt\n"); return 1; }
         return 0;
     }
@@ -949,14 +988,14 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         const unsigned top = ram[0x2009] | (ram[0x200A] << 8);
         if (sp_low <= top) std::printf("  stack: lowest S $%04X, %u bytes under the top\n", sp_low, top - sp_low);
     }
-    // The VM's phase counters (target/vm/c/vm.h STATS_ADDR): how many times each
+    // The VM's phase counters (target/vm/c/vm.h STATS_ADDR, in the harness block): how many times each
     // expensive thing happened. Printed even when the run did not halt, which is
     // when they matter most -- a cycle total alone cannot say WHERE it went.
     {
-        const uint32_t c = ram32(STATS), b = ram32(STATS + 4), pb = ram32(STATS + 8),
-                       v = ram32(STATS + 12), vb = ram32(STATS + 16),
-                       to = ram32(STATS + 20), f = ram32(STATS + 24),
-                       rs = ram32(STATS + 28), mc = ram32(STATS + 32);
+        const uint32_t c = ram32(hb_base + HB_STATS), b = ram32(hb_base + HB_STATS + 4), pb = ram32(hb_base + HB_STATS + 8),
+                       v = ram32(hb_base + HB_STATS + 12), vb = ram32(hb_base + HB_STATS + 16),
+                       to = ram32(hb_base + HB_STATS + 20), f = ram32(hb_base + HB_STATS + 24),
+                       rs = ram32(hb_base + HB_STATS + 28), mc = ram32(hb_base + HB_STATS + 32);
         // Printed unconditionally: a run stopped by the budget is the case
         // these exist for, and the counters are live at STATS so they are valid
         // whether or not the VM reached its exit.
@@ -997,7 +1036,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     }
     if (!halted) { std::printf("error: did not halt\n"); return 1; }
 
-    const uint8_t status = ram[RESULT_STAT];
+    const uint8_t status = ram[hb_base + HB_STAT];
     if (status == 0xFF) {
         static const char *names[] = { "E_NONE?", "E_BADOP", "E_TYPE", "E_DIVZERO",
                                        "E_INFREC", "E_NOMEM", "E_BADNBC", "E_NOCARD",
@@ -1005,23 +1044,23 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
                                        "E_INDEX", "E_NOVAR", "E_UNSUP", "E_OVERFLOW",
                                        "E_DUPATTR", "E_REGEX", "E_GSOS", "E_TOML", "E_FILE",
                                        "E_PARSE" };
-        const uint8_t code = ram[RESULT_STAT + 1];
+        const uint8_t code = ram[hb_base + HB_STAT + 1];
         const char *name = code < sizeof(names) / sizeof(names[0]) ? names[code] : "E_?";
         cpu.print_trace(stdout);
         {
             // DIAG (target/vm/c/main.c): pc offset, vsp, rsp, nfree, fstack_n, catch_n,
             // then the value stack's address, so the top entries can be printed.
-            const uint32_t dv = r16at(DIAG, 2), vbase = ram32(DIAG + 12);
+            const uint32_t dv = r16at(hb_base + HB_DIAG, 2), vbase = ram32(hb_base + HB_DIAG + 12);
             std::printf("\n  pc=%04X vsp=%u rsp=%u nfree=%04X fstack=%u catch=%u sp=%04X\n",
-                        r16at(DIAG, 0), dv, r16at(DIAG, 4), r16at(DIAG, 6), r16at(DIAG, 8),
-                        r16at(DIAG, 10), cpu.sp);
+                        r16at(hb_base + HB_DIAG, 0), dv, r16at(hb_base + HB_DIAG, 4), r16at(hb_base + HB_DIAG, 6), r16at(hb_base + HB_DIAG, 8),
+                        r16at(hb_base + HB_DIAG, 10), cpu.sp);
             for (uint32_t i = dv; i > 0 && i + 3 > dv; --i)
                 std::printf("  stack[%u] = %08X %s\n", dv - i, ram32(vbase + 4 * (i - 1)),
                             fmt_value(ram32(vbase + 4 * (i - 1)), 0).c_str());
         }
         std::string line = std::string("error: ") + name;
         if (code == 0x09 || code == 0x0A || code == 0x12)   // a message, or E_GSOS's builtin, in RESULT
-            line += " " + fmt_value(ram32(RESULT), 0);
+            line += " " + fmt_value(ram32(hb_base + HB_RESULT), 0);
         if (target_print && !printed_as(line)) return 1;
         std::printf("%s\n", line.c_str());
         return 1;
@@ -1029,7 +1068,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (status != 0x01) { std::printf("error: status $%02X\n", status); return 1; }
 
     if (front_mode == 1) {                  // a token a line: kind, start, length
-        const uint32_t n = r16at(RESULT, 0);
+        const uint32_t n = r16at(hb_base + HB_RESULT, 0);
         uint32_t start = 0;
         std::string out;
         char line[32];
@@ -1043,7 +1082,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         return 0;
     }
     if (front_mode == 2) {                  // the tree in preorder: depth, kind, start, length
-        const uint32_t n = r16at(RESULT, 0);
+        const uint32_t n = r16at(hb_base + HB_RESULT, 0);
         std::string out;
         char line[40];
         for (uint32_t i = 0; i < n; ++i) {
@@ -1055,13 +1094,13 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         return 0;
     }
     if (front_mode == 3) {                  // the AST, one S-expression line
-        const uint32_t n = r16at(RESULT, 0);
+        const uint32_t n = r16at(hb_base + HB_RESULT, 0);
         std::string out(reinterpret_cast<const char *>(&ram[NBC_BASE]), n);
         std::printf("%s\n", out.c_str());
         return 0;
     }
     if (front_mode == 4) {                  // the image, as nbc -o writes it
-        const uint32_t n = r16at(RESULT, 0);
+        const uint32_t n = r16at(hb_base + HB_RESULT, 0);
         if (compile_out) {
             std::ofstream f(compile_out, std::ios::binary);
             f.write(reinterpret_cast<const char *>(&ram[NBC_BASE]), n);
@@ -1070,7 +1109,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         std::printf("image: %u bytes\n", n);
         return 0;
     }
-    const std::string value = fmt_value(ram32(RESULT), 0);
+    const std::string value = fmt_value(ram32(hb_base + HB_RESULT), 0);
     if (target_print && !printed_as(value)) return 1;
     std::printf("result: %s\n", value.c_str());
     return 0;

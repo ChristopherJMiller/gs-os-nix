@@ -10,6 +10,16 @@
 #include "vm.h"
 #include "front.h"
 
+/* The harness block (vm.h): what a machine with no a2min runs with -- GS/OS's
+ * file calls, the REPL, the VM's own printing -- and the signature a2min finds
+ * it by. */
+struct harness hb = {
+    { 0 },
+    { 1, 0, FRONT_REPL, 1 },
+    { 0 },
+    { 'A', '2', 'N', 'I', 'X', 'H', 'B', '1' },
+    { 0 }
+};
 struct catch_frame catches[CATCH_N];
 uint16_t catch_n;
 obj_t *ctab_pool[CTAB_N];
@@ -55,16 +65,20 @@ void vm_entry(void)
 
 /* One run: the VM's state set up, then a stage, or an image loaded, run and
  * its answer left in RESULT (and printed, if a2min asks) */
+_Static_assert(STATS_N == 9, "vm_once clears every counter, one by one");
+
 void vm_once(void)
 {
-    uint16_t i;
     obj_true    = STATIC_PTR(&true_s);
     obj_false   = STATIC_PTR(&false_s);
     obj_null    = STATIC_PTR(&null_s);
     str_functor = STATIC_PTR(&functor_s);
     str_success = STATIC_PTR(&success_s);
     str_value   = STATIC_PTR(&value_s);
-    for (i = 0; i < STATS_N; ++i) STAT(i) = 0;
+    /* Each counter by its constant address, two STZ: a loop's address sum would
+     * carry into the harness block's relocated bank, 22 cycles more a counter. */
+    STAT(0) = 0; STAT(1) = 0; STAT(2) = 0; STAT(3) = 0; STAT(4) = 0;
+    STAT(5) = 0; STAT(6) = 0; STAT(7) = 0; STAT(8) = 0;
     vsp = rsp = fstack_n = catch_n = rs_n = 0;
     gc_tick = 0;
     gc_period = *(volatile uint8_t *)GC_STRESS_ADDR;

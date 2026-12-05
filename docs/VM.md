@@ -18,17 +18,16 @@ by bank and reached through 32-bit pointers, which ORCA/C dereferences with
 
 ```
 bank 0
-  $0300  RESULT / status / error         the harness contract (BYTECODE.md)
-  $0310  DIAG                            the VM's state on error: pc, chunk, vsp, rsp, nfree, depth
-  $0330  GC_STRESS / VERB_MASK           a2min sets them: collect at every boundary;
-                                         refuse a card verb and do it on the CPU
-  $0340  STATS                           the phase counters, live
+  $0300  page 3: never written           the harness block's until 2026-12-04; on the IIgs
+                                         it is GS/OS's and ProDOS 8's, and a2min ends a
+                                         VM run that writes it
   $0400  free                            the C stack's until 2026-10-27 (D31); a2min's
                                          tripwire ends a run that writes here
   $2000  the program                     omf2bin's stub, main.c, every global, the runtime
                                          routines: 16 KB, every symbol in target/vm/bank0.txt
          globals: value stack (4 KB), RSTACK (320 × 4 B), FSTACK (256 × 4 B), CATCH (12),
-                  CTAB (2 KB), CHUNK_INFO (256 × 4 B), the window table (64 sets × 2 ways × 8 B)
+                  CTAB (2 KB), CHUNK_INFO (256 × 4 B), the window table (64 sets × 2 ways × 8 B),
+                  the harness block `hb` (256 B, below)
          ...                             bank 0's room to grow, up to the floor
   $7000  STACK_FLOOR                     nothing at or under it is the C stack's
   $BFFF  C stack, growing down           20 KB: frames and direct-page locals, checked
@@ -57,8 +56,31 @@ bank 15 FRONT_OUT $0F0000-$0FFFFF   the syntax tree's finished children (a2min -
                                      (omf2bin places code only below bank 13)
 ```
 
-`$0332` is a third harness flag: `A2MIN_RSET_LIMIT` shrinks the remembered set
-so the tests can make it fill. And the GC-stress byte at `$0330` is a period,
+**The harness block** (`hb`, main.c; vm.h `struct harness`) is what a2min and
+the VM say to each other: 256 bytes of the VM's own globals, at the offsets
+page 3 had, which a2min finds by the signature `A2NIXHB1` at `+$E0` (exactly
+one copy, or it refuses the program):
+
+```
+  +$00  RESULT / status / error         the harness contract (BYTECODE.md)
+  +$10  DIAG                            the VM's state on error: pc, chunk, vsp, rsp, nfree, depth
+  +$30  the flags, a byte each          GC_STRESS, VERB_MASK, RSET_LIMIT, RESERVE_STRESS, GSOS,
+                                        MATURE_STRESS, FRONT_MODE, PRINT; SRC_LEN (u16) at +$38
+  +$40  STATS                           the phase counters, live (9 × u32)
+  +$70  the regions' bases              up to 16 × u32 (plan 2)
+  +$B0  the C stack's block             low and high (u16 each; plan 2)
+  +$E0  "A2NIXHB1"
+```
+
+Its static values are what a machine with no a2min runs with -- GS/OS's file
+calls on, the REPL, the VM printing its answers -- because on the IIgs the VM
+is launched and nobody sets a flag; a2min writes every flag before each run.
+A flag costs less than it did: `LDA abs` through the data bank register,
+where page 3's constant address was an indirect long through the direct page
+(bench, 2026-12-04: every benchmark 0.00-0.15% faster).
+
+`+$32` is a third harness flag: `A2MIN_RSET_LIMIT` shrinks the remembered set
+so the tests can make it fill. And the GC-stress byte at `+$30` is a period,
 not a switch: `A2MIN_GC_PERIOD=k` collects at every *k*-th boundary. At `k` = 1
 every value is promoted before it can be stored young, so the remembered set
 is never used; `k` = 2 or 3 is what tests it (DECISIONS.md D20).

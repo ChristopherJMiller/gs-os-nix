@@ -282,6 +282,11 @@ cvm:
     mkdir -p target/build
     orcabuild -o target/build/cvm.bin -O {{CVM_SRCS}}
 
+# a2min standing in for the IIgs under GS/OS (plan 2): every case, or the
+# ones named (`just a2min-gs page3`). Also checks.a2min-gs.
+a2min-gs *cases: build-a2min cvm nbc-build
+    bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin {{cases}}
+
 # Compile one .nix and run it on the VM.
 run-nbc file: build-a2min cvm nbc-build
     mkdir -p target/build
