@@ -33,9 +33,11 @@
   printing the answer to standard output itself; a2min plays only the
   console, as GS/OS's would. A session of 68 typed lines answers as the host
   does (`checks.repl`). **On the emulated IIgs** (2026-12-05): GS/OS 6.0.4
-  in MAME with the card launches the VM from its own volume, and fifteen
-  typed lines answer at `.CONSOLE` as the host does (`just a2gs-repl`,
-  [EMULATOR.md](EMULATOR.md) "Our REPL answers"). Not yet on hardware.
+  in MAME with the card launches the VM from its own volume, and seventeen
+  typed lines answer at `.CONSOLE` as the host does, each handing the card
+  the work it does on a2min, line by line; with no card fifteen answer and
+  two need the card's heap (`just a2gs-repl`, [EMULATOR.md](EMULATOR.md)
+  "Our REPL answers", "The card's work, line by line"). Not yet on hardware.
 - **M4** — The IIgs produces a `.drv` whose hash matches the host's exactly.
   **Its shape runs in simulation** (2026-09-25): the C VM on a2min, with the
   Verilated card, computes `/nix/store/76w21n1f03fs5kw8fnffphx7qrqffw6r-hello.drv`
@@ -144,6 +146,9 @@ vm-change skill, committed when its gates pass.
    launched by a2min as GS/OS launches it -- every gate runs that file --
    the REPL on `.CONSOLE`, and two disks that boot into it. **Our REPL
    answers on the emulated IIgs** (`just a2gs-repl`): item 0 is done.
+   ~~The card's work on MAME, line by line~~ (2026-12-05,
+   [plan](superpowers/plans/2026-12-05-card-on-mame.md)): every line's verbs
+   a2min's; a 4 KB hash 1.2 emulated s with the card, 16.7 without.
    Next: item 1's parked tasks 6-8.
 
 1. **Long lists** -- designed: [HEAP.md](HEAP.md) "Long lists". Today

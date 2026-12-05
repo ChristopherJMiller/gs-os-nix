@@ -13,3 +13,5 @@ builtins.length (builtins.genList (x: toString x) 3000)
 builtins.concatStringsSep ", " (builtins.genList (x: "item number ${toString x}") 7)
 builtins.stringLength "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<<Delete>><<Delete>><<Delete>><<Delete>>" + 1
 2 *<<Up>><<Right>> 3<<Esc>> +<<Down>><<Tab>>1
+builtins.hashString "sha256" (builtins.concatStringsSep "" (builtins.genList (x: "0123456789abcdef") 256))
+let s = builtins.listToAttrs (builtins.genList (i: { name = "k${toString i}"; value = i; }) 300); in builtins.seq s (builtins.seq (builtins.length (builtins.genList toString 3000)) (builtins.foldl' (a: i: a + s.${"k${toString i}"}) 0 (builtins.genList (i: i) 300)))

@@ -276,7 +276,7 @@ Ctrl-D quits it, and GS/OS puts up its System 6 Program Launcher.
 disks, waits for the banner, types each line of `tests/a2gs/repl.txt` with a
 Return, waits for the next prompt, and compares the answer -- its rows
 joined, a long one wraps at 80 columns -- with the host's
-(`tests/a2gs/repl.exp`, `nix-instantiate --eval --strict -E`). All fifteen
+(`tests/a2gs/repl.exp`, `nix-instantiate --eval --strict -E`). All seventeen
 lines answer as the host does: arithmetic, strings, sets, `let`, `map`,
 `toJSON`, `tryEval`, SHA-256 on the card, a derivation's `outPath`, a file
 read through GS/OS from `/A2NIX/Data`, a recursion 200 deep, a 3,000-element
@@ -286,7 +286,8 @@ answer wraps, a line typed past column 80 and erased back across the wrap
 with four Deletes (GS/OS's console driver takes a backspace at column 0 to
 column 79 of the row above, so the screen and the VM's line agree), and
 `2 * 3 + 1` typed among Up, Right, Esc, Down and a Tab, which the VM drops
-(Tab a space; plan 2's final review). Then Ctrl-D, and the display goes to
+(Tab a space; plan 2's final review), and two lines where the card's work
+shows ("The card's work, line by line", below). Then Ctrl-D, and the display goes to
 super hi-res for GS/OS's Program Launcher (`a2gs wait-mode shr`: a hung VM,
 the monitor and GS/OS's system death stay in text). A wrong answer planted
 in a copy of the `.exp` fails the run, naming its line.
@@ -329,7 +330,8 @@ in a copy of the `.exp` fails the run, naming its line.
 - **The card under GS/OS**: found through `$C02D` (the battery RAM's Your
   Card slots), reached at `$E0C0nX`, with GS/OS's VBL and ADB interrupts on
   throughout; every answer as on a2min, the card's hash and promotions
-  included, and with no card the CPU's answers (Task 9).
+  included, and with no card the CPU's answers (Task 9); the card's work
+  counted line by line since (below).
 - **What broke on the way, and why**: nothing in the VM between a2min and
   MAME. What broke was ours around it: the launcher's error path (a QuitGS
   to a pathname never fails to its caller), the harness under a locked
@@ -356,3 +358,59 @@ accesses to see it; the card's own timing behind the bus, which only the
 hardware has; and the speed of a real IIgs's RAM refresh and slow-side
 accesses, which MAME models and a2min does not, though here they agreed
 within the measurement.
+
+### The card's work, line by line (2026-12-05)
+
+The answers alone could not say the card was used: with no card the VM does
+the same work on the CPU and answers the same. So the harness counts it
+(`a2gs card`; [the design](superpowers/specs/2026-12-05-card-on-mame-design.md)):
+taps on the card's registers count the VM's accesses and each verb it writes
+to `CMD`, and a2min counts the same (`verbs:`). `just a2gs-repl` now types
+the session twice, once with the card and once with none.
+
+- **With the card, every line's work is a2min's.** Each line's verbs on MAME
+  equal a2min's for the same line, and the raw accesses agree too, on all
+  seventeen lines -- the `STATUS` polls included, which the design expected
+  to differ and only shows. A line with no work still makes 8 accesses: the
+  VM finding the card (`GEOMETRY`, once a line, as `vm_once` starts afresh).
+
+  | Line | Card's work (MAME = a2min) | Accesses |
+  |---|---|---:|
+  | `1 + 2 * 3` | `GEOMETRY 1, ALU64 1` | 39 |
+  | `builtins.map (x: x * 2) [ 1 2 3 ]` | `GEOMETRY 1, ALU64 3` | 101 |
+  | `hashString "sha256" "abc"` | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 49 |
+  | a derivation's `outPath` | `GEOMETRY 1`, four each of `HASH_INIT`, `HASH_PUSH`, `HASH_FINAL` | 669 |
+  | `genList` of 3,000 | `GEOMETRY 1, RESERVE 7` | 194,058 |
+  | a hash of 4 KB (new) | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 4,397 |
+  | 300 lookups in a 300-name set promoted to the card (new) | `GEOMETRY 1, RESERVE 12, LOOKUP 300` | 276,732 |
+
+  The session must have had the card do each of `GEOMETRY`, `HASH_INIT`,
+  `HASH_PUSH`, `HASH_FINAL`, `ALU64`, `RESERVE` and `LOOKUP`. It never has
+  it collect its own heap (`MARK`, `COMPACT`): that is for when an 8 MB half
+  fills, which no line comes near.
+- **With no card, none**: zero accesses to slot 4 on every line (watched all
+  the same), fifteen answers the host's, and two `E_NOMEM`, each a2min's
+  with no card: the 3,000-element `genList` and the lookups, whose
+  survivors have nowhere to go without the card's heap.
+- **What the card buys, and what it costs** (MAME's emulated seconds; the
+  floor is ~1.2 s, "Our REPL answers"):
+
+  | Line | Card | No card |
+  |---|---:|---:|
+  | a hash of 4 KB | 1.20 | 16.65 |
+  | a derivation's `outPath` | 1.75 | 4.08 |
+  | `genList` of 3,000 | 11.58 | `E_NOMEM` at 3.32 |
+  | 300 lookups in a set on the card's heap | 28.10 | `E_NOMEM` at 13.90 |
+  | the short lines, `ALU64` or none | ~1.2 | ~1.2 |
+
+  The hash is the card's clearest win: with no card the line takes 43
+  million cycles more (46,476,589 against 3,440,990), ~10,500 a byte of
+  `sha256.c` -- three times CARD-ISA.md's ~3,125 for software SHA-256, and
+  ~250 bytes a second at 2.8 MHz, a megabyte in about an hour. The
+  heap is the other: two lines answer only with it. `LOOKUP` saves 5% of
+  its line (a2min: 81,246,466 cycles with the verb masked, 77,319,466
+  with it), and `ALU64` a few thousand cycles a multiply. The cost is the
+  slot bus: a line that collects copies its survivors to the card. The
+  same 300 lookups on a set still young -- not in the session, measured on
+  a2min -- take 55,789,282 cycles with the card and 47,693,235 with none,
+  17% slower with it; their survivors would have fit the nursery.

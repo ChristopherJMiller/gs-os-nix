@@ -183,7 +183,7 @@ just a2gs-selftest                   # the harness against a live machine
 just a2gs-proof                      # a program of ours run by GS/OS at boot, on the card
 just a2gs-probe                      # what GS/OS gives a program, and the boot disk's room
 just a2gs-repl-boot                  # the IIgs boots into our REPL; the launcher's refusals
-just a2gs-repl                       # our REPL, a session of lines, each answer the host's
+just a2gs-repl                       # our REPL, a session of lines, each answer the host's, the card's work a2min's; then with no card
 ```
 
 Headless (the default) runs unthrottled, about 10x real time: 100 emulated
@@ -278,8 +278,12 @@ line quits to GS/OS's Program Launcher. `just a2gs-repl` types
 (`tests/a2gs/repl.exp`; `--update` writes it from `nix-instantiate`, and
 `--session FILE` types another; `<<Delete>>`, `<<Up>>` or any `a2gs key`
 name in a line presses that key there), printing each line's emulated
-seconds beside a2min's cycles for it, then presses Ctrl-D and waits for the
-Program Launcher; `just a2gs-repl-boot` boots it with the card and without,
+seconds beside a2min's cycles for it and the card's work on it (`a2gs
+card`: the verbs the VM wrote to `CMD`, which must be a2min's for the same
+line), then presses Ctrl-D and waits for the Program Launcher; then types the
+session again on a machine with no card -- each answer a2min's with no card,
+the host's unless `E_NOMEM`, slot 4 never touched -- and prints each line's
+time with the card and without; `just a2gs-repl-boot` boots it with the card and without,
 and the launcher's three refusals: no volume, no file, too little memory.
 
 - *"a2nix: cannot launch /A2NIX/CVM: error $0045"*: no volume `A2NIX` in the

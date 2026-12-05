@@ -10,6 +10,17 @@ rows between -- the answer, its rows joined: a long answer wraps at 80
 columns -- with the line's answer in the .exp beside the session, the host's
 (D7). Then Ctrl-D, and GS/OS's Program Launcher must take the display.
 
+The card's work, line by line (docs/superpowers/plans/2026-12-05-card-on-
+mame.md): after each answer `a2gs card` says how many accesses the VM made to
+the card's registers and which verbs it wrote to CMD; the line's verbs must be
+a2min's for the same line -- the same VM on the same line hands the card the
+same jobs -- and the session must have had the card do each of REQUIRED. The
+accesses are shown, not compared: the VM polls STATUS while the card works.
+Then the same session on a machine with no card: each answer a2min's with no
+card, the host's unless E_NOMEM (a line that needs the card's heap), slot 4's
+registers never touched, and a last table of each line's time with the card
+and without.
+
 Beside each line: its emulated seconds on MAME, from the last key typed (the
 Return: `a2gs type` says when) to the next prompt (`a2gs wait-text` says when
 it matched; it looks every ~0.12 emulated s), and a2min's for the same
@@ -38,6 +49,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import types
 
 SKIP = 77
 PROMPT = "nix> "
@@ -46,6 +58,9 @@ MHZ = 2.8e6                     # the IIgs's fast speed: a2min's cycles in secon
 DATA = ("/A2NIX/Data/", "tests/a2gs/data/")
 BANNER = r"(?m)^a2nix REPL: ([0-9]+) bytes of C stack"
 KEY = re.compile(r"<<([A-Za-z]+)>>")
+# what the session's lines have the card do (measured on a2min, docs/superpowers/
+# plans/2026-12-05-card-on-mame.md): the session fails if MAME's card never did one
+REQUIRED = ("GEOMETRY", "HASH_INIT", "HASH_PUSH", "HASH_FINAL", "ALU64", "RESERVE", "LOOKUP")
 
 
 def pieces(line):
@@ -139,6 +154,15 @@ class Machine:
     def rows(self):
         return self.run("text", "--raw")[1].rstrip("\n").split("\n")
 
+    def card(self):
+        """the program's accesses to the card's registers since the start, and
+        the verbs it wrote to CMD: (accesses, {verb: count})"""
+        text = self.run("card")[1].strip()
+        c = re.fullmatch(r"card: (\d+) accesses; (.*)", text)
+        if not c:
+            raise RuntimeError(f"a2gs card: {text!r}")
+        return int(c.group(1)), card_work(c.group(2))
+
 
 def echo_rows(line):
     """the rows a typed line takes: the prompt and it, wrapped at 80"""
@@ -157,18 +181,103 @@ def answer_of(rows, line):
     raise RuntimeError(f"the echo of {line!r} is not on the screen:\n" + "\n".join(seen))
 
 
-def a2min_line(a2min, vm, line):
-    """a2min's cycles and answer for the line, compiled on the target"""
+def card_work(text):
+    """`GEOMETRY 1, ALU64 1` (or `none`) as {verb: count}, in its order"""
+    if text.strip() == "none":
+        return {}
+    return {k: int(n) for k, n in (p.rsplit(" ", 1) for p in text.strip().split(", "))}
+
+
+def show(work):
+    return ", ".join(f"{k} {n}" for k, n in work.items()) or "none"
+
+
+def a2min_line(a2min, vm, line, card=True):
+    """a2min on the line, compiled on the target: its cycles, answer, card
+    accesses and card work (the verbs written to CMD), with the card or none"""
     with tempfile.NamedTemporaryFile("w", suffix=".nix", delete=False) as f:
         f.write(line)
     try:
         env = dict(os.environ, A2MIN_PRINT="1", A2MIN_MOUNT=f"/A2NIX/Data={DATA[1].rstrip('/')}")
+        if not card:
+            env["A2MIN_NO_CARD"] = "1"
         p = subprocess.run([a2min, "--run-nix", vm, f.name], capture_output=True, text=True, env=env)
     finally:
         os.unlink(f.name)
-    c = re.search(r"(\d+) instructions, (\d+) CPU cycles", p.stdout)
+    c = re.search(r"(\d+) instructions, (\d+) CPU cycles, (\d+) slot accesses", p.stdout)
     r = re.search(r"(?m)^result: (.*)$", p.stdout) or re.search(r"(?m)^(error: .*)$", p.stdout)
-    return (int(c.group(2)) if c else None), (r.group(1) if r else p.stdout.strip()[-80:])
+    v = re.search(r"(?m)^verbs: (.*)$", p.stdout)
+    return types.SimpleNamespace(cycles=int(c.group(2)) if c else None,
+                                 answer=r.group(1) if r else p.stdout.strip()[-80:],
+                                 accesses=int(c.group(3)) if c else None,
+                                 work=card_work(v.group(1)) if v else None)
+
+
+def typed(args, m, vm, lines, answers, card):
+    """Each line typed on the machine and checked. With the card: the answer
+    the host's, and the card's work on the line -- the verbs the VM wrote to
+    CMD, counted by the harness's taps -- a2min's for the same line; the
+    session must have exercised REQUIRED. With none: the answer a2min's with
+    no card, the host's unless E_NOMEM (a line that needs the card's heap),
+    and slot 4's registers never touched. Then Ctrl-D, and GS/OS's Program
+    Launcher must take the display. Returns (what was wrong or None, each
+    line's (MAME seconds, a2min's line))."""
+    bad, out, seen = None, [], {}
+    t = m.wait(BANNER, 180)
+    stack = re.search(BANNER, "\n".join(r.rstrip() for r in m.rows())).group(1)
+    print(f"{'with the card' if card else 'with no card'}: the banner at {t:.1f} emulated seconds, "
+          f"{stack} bytes of C stack")
+    print(f"{'line':<44} {'MAME s':>7} {'a2min s':>8} {'a2min cycles':>13} {'ratio':>6}  answer")
+    acc0, work0 = m.card()
+    for i, (ln, want) in enumerate(zip(lines, answers), 1):
+        # the line's echo makes the last row more than the prompt at once;
+        # answer_of finds the echo, or says it is not there
+        t0 = m.type(ln)
+        t1 = m.wait(r"(?m)^nix>\n*\Z", 600)
+        got = answer_of(m.rows(), effective(ln))
+        acc1, work1 = m.card()          # after the answer: the line's time is t1 - t0, unchanged
+        work = {k: n - work0.get(k, 0) for k, n in work1.items() if n != work0.get(k, 0)}
+        accesses, acc0, work0 = acc1 - acc0, acc1, work1
+        for k, n in work.items():
+            seen[k] = seen.get(k, 0) + n
+        mine = a2min_line(args.a2min, vm, effective(ln), card)
+        secs = mine.cycles / MHZ if mine.cycles else float("nan")
+        out.append((t1 - t0, mine))
+        if card:
+            right = got == want
+            same = "ok" if right else f"DIFFERS: {got[:40]!r}"
+            if mine.answer != got:
+                same += f", a2min's {mine.answer[:40]!r}"
+        else:
+            right = got == mine.answer and (got == want or got == "error: E_NOMEM")
+            same = ("ok" if got == want else got) if right else f"DIFFERS: {got[:40]!r}, a2min's {mine.answer[:40]!r}"
+        print(f"{ln[:44]:<44} {t1 - t0:>7.2f} {secs:>8.2f} {mine.cycles or 0:>13,} {(t1 - t0) / secs:>6.2f}  {same}")
+        print(f"{'':4}card: {accesses:,} accesses (a2min {mine.accesses or 0:,}); "
+              + (show(mine.work) if work == mine.work else f"MAME {show(work)}, a2min {show(mine.work or {})}"))
+        if not right and bad is None:
+            bad = (f"line {i}, {ln!r}: MAME's answer is {got!r}, "
+                   + (f"the host's {want!r}" if card else f"a2min's with no card {mine.answer!r}, the host's {want!r}"))
+        if card and work != mine.work and bad is None:
+            bad = f"line {i}, {ln!r}: MAME's card work {show(work)}, a2min's {show(mine.work or {})}"
+    if card:
+        missing = [v for v in REQUIRED if v not in seen]
+        if missing and bad is None:
+            bad = f"the session never had the card do {', '.join(missing)}: {show(seen)}"
+    elif acc0 and bad is None:
+        bad = f"with no card, the VM touched slot 4's registers: {acc0} accesses, {show(work0)}"
+    m.run("key", "Ctrl+D")
+    # the VM quits, and GS/OS's Program Launcher takes the display in super
+    # hi-res, where a hang, the monitor or GS/OS's system death stay in text
+    rc, text = m.run("wait-mode", "shr", "--timeout", "30", check=False)
+    if rc != 0:
+        bad = bad or f"after Ctrl-D, no Program Launcher: {text.strip()[:300]}"
+    return bad, out
+
+
+def booted(a2gs, name, disks, card):
+    m = Machine(a2gs, name)
+    m.run("start", *(w for d in disks for w in ("--disk", d)), *(() if card else ("--no-card",)))
+    return m
 
 
 def check(args):
@@ -185,42 +294,29 @@ def check(args):
         print("A2GS-REPL FAILED: cannot build .#a2gs, .#a2gs-disk-repl, .#a2gs-disk-vm and .#cvm")
         return 1
     vm = f"{cvm}/cvm.omf"
-    m = Machine(f"{a2gs}/bin/a2gs", f"a2gs-repl-{os.getpid()}")
-    m.run("start", "--disk", f"{boot}/boot.po", "--disk", f"{vol}/volume.po")
+    disks = (f"{boot}/boot.po", f"{vol}/volume.po")
+    runs = {}
     bad = None
-    try:
-        t = m.wait(BANNER, 180)
-        stack = re.search(BANNER, "\n".join(r.rstrip() for r in m.rows())).group(1)
-        print(f"the banner at {t:.1f} emulated seconds: {stack} bytes of C stack")
-        print(f"{'line':<44} {'MAME s':>7} {'a2min s':>8} {'a2min cycles':>13} {'ratio':>6}  answer")
-        for i, (ln, want) in enumerate(zip(lines, answers), 1):
-            # the line's echo makes the last row more than the prompt at once;
-            # answer_of finds the echo, or says it is not there
-            t0 = m.type(ln)
-            t1 = m.wait(r"(?m)^nix>\n*\Z", 600)
-            got = answer_of(m.rows(), effective(ln))
-            cycles, mine = a2min_line(args.a2min, vm, effective(ln))
-            secs = cycles / MHZ if cycles else float("nan")
-            same = "ok" if got == want else f"DIFFERS: {got[:40]!r}"
-            if mine != got:
-                same += f", a2min's {mine[:40]!r}"
-            print(f"{ln[:44]:<44} {t1 - t0:>7.2f} {secs:>8.2f} {cycles or 0:>13,} {(t1 - t0) / secs:>6.2f}  {same}")
-            if got != want and bad is None:
-                bad = f"line {i}, {ln!r}: MAME's answer is {got!r}, the host's {want!r}"
-        m.run("key", "Ctrl+D")
-        # the VM quits, and GS/OS's Program Launcher takes the display in super
-        # hi-res, where a hang, the monitor or GS/OS's system death stay in text
-        rc, out = m.run("wait-mode", "shr", "--timeout", "30", check=False)
-        if rc != 0:
-            bad = bad or f"after Ctrl-D, no Program Launcher: {out.strip()[:300]}"
-    except RuntimeError as e:
-        bad = str(e)
-    finally:
-        m.run("stop", check=False)
-    if bad:
-        print(f"  {bad}\nA2GS-REPL FAILED")
-        return 1
-    print(f"A2GS-REPL OK: {len(lines)} lines typed on the emulated IIgs, every answer the host's")
+    for card in (True, False):
+        m = booted(f"{a2gs}/bin/a2gs", f"a2gs-repl-{'' if card else 'nocard-'}{os.getpid()}", disks, card)
+        try:
+            bad, runs[card] = typed(args, m, vm, lines, answers, card)
+        except RuntimeError as e:
+            bad = str(e)
+        finally:
+            m.run("stop", check=False)
+        if bad:
+            print(f"  {bad}\nA2GS-REPL FAILED")
+            return 1
+    print(f"{'what the card buys':<44} {'MAME s':>7} {'no card':>8} {'a2min cycles':>13} {'no card':>13}")
+    nomem = 0
+    for ln, (s1, c1), (s0, c0) in zip(lines, runs[True], runs[False]):
+        nomem += c0.answer == "error: E_NOMEM"
+        what = "E_NOMEM" if c0.answer == "error: E_NOMEM" else f"{c0.cycles or 0:,}"
+        print(f"{ln[:44]:<44} {s1:>7.2f} {s0:>8.2f} {c1.cycles or 0:>13,} {what:>13}")
+    print(f"A2GS-REPL OK: {len(lines)} lines typed on the emulated IIgs, every answer the host's, "
+          f"the card's work a2min's line by line; with no card {len(lines) - nomem} lines the host's, "
+          f"{nomem} E_NOMEM (the card's heap)")
     return 0
 
 
