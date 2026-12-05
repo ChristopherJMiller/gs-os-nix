@@ -11,3 +11,5 @@ builtins.readFile /A2NIX/Data/hello.txt
 let f = n: if n == 0 then 0 else 1 + f (n - 1); in f 200
 builtins.length (builtins.genList (x: toString x) 3000)
 builtins.concatStringsSep ", " (builtins.genList (x: "item number ${toString x}") 7)
+builtins.stringLength "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx<<Delete>><<Delete>><<Delete>><<Delete>>" + 1
+2 *<<Up>><<Right>> 3<<Esc>> +<<Down>><<Tab>>1

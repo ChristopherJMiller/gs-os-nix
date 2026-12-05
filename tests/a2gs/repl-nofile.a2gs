@@ -4,3 +4,7 @@
 # occurred while trying to run the next application" instead.
 wait-text "a2nix: cannot launch /A2NIX/CVM: error \$0046" --timeout 120   # file not found
 shot $OUT/nofile.png
+key Return
+wait-mode shr --timeout 30      # a key, and the launcher quits: GS/OS takes the display
+sleep 7                         # GS/OS's Program Launcher draws its menu bar and its list
+shot $OUT/quit.png

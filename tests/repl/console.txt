@@ -1,1 +1,2 @@
-1 + 21 + 23builtins.stringLength "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+1 + 21 + 23builtins.stringLength "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"2 * 3 +
+	1

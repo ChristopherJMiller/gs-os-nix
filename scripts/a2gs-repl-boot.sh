@@ -50,5 +50,7 @@ run a2gs-repl-nodisk tests/a2gs/repl-nodisk.a2gs --disk "$BOOT" ||
     { echo "A2GS-REPL-BOOT FAIL: tests/a2gs/repl-nodisk.a2gs" >&2; exit 1; }
 run a2gs-repl-nofile tests/a2gs/repl-nofile.a2gs --disk "$BOOT" --disk "$OUT/nocvm.po" ||
     { echo "A2GS-REPL-BOOT FAIL: tests/a2gs/repl-nofile.a2gs" >&2; exit 1; }
+run a2gs-repl-lowmem tests/a2gs/repl-lowmem.a2gs --disk "$BOOT" --disk "$VM" --ram 1M ||
+    { echo "A2GS-REPL-BOOT FAIL: tests/a2gs/repl-lowmem.a2gs" >&2; exit 1; }
 echo "A2GS-REPL-BOOT OK: $OUT/a2gs-repl/answers.png, $OUT/a2gs-repl-nocard/answers.png," \
-     "$OUT/a2gs-repl-nodisk/nodisk.png, $OUT/a2gs-repl-nofile/nofile.png"
+     "$OUT/a2gs-repl-nodisk/nodisk.png, $OUT/a2gs-repl-nofile/nofile.png, $OUT/a2gs-repl-lowmem/lowmem.png"

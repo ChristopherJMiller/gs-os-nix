@@ -389,21 +389,26 @@ did: the console driver gives each key as typed, high bit and all, and
 echoes nothing, so the VM echoes each, takes Delete or Ctrl-H back a
 character (BS SP BS on the screen), ends a line at a Return (a CR, which
 starts a new line there; an answer ends in one too), and ends the input at
-Ctrl-D on an empty line. On standard input and output nothing changes.
+Ctrl-D on an empty line. Every other control key is dropped, and Tab is a
+space (plan 2's final review): the arrows, Esc and Ctrl-L are the console
+driver's commands -- echoed, they would move its cursor or clear its screen
+-- and Down is a LF, which ended the line. On standard input and output
+nothing changes.
 `A2MIN_NO_STD=1` makes a2min's `GetStdRefNum` answer ref 0, as GS/OS's
 does; a2min gives `.CONSOLE` the same input and output, accepts the two
 display switches -- any other write to the I/O page is still to memory
 nobody owns -- and says on standard error whether the display ended as text.
 `repl-session.py --console --session console` is the gate: `1 + 2`, `1 + 23`
-and a Delete, an 84-character line, Ctrl-D, the transcript as a IIgs
-screen would get it (`checks.repl` runs it, and four more plants: no echo,
-a Delete that erases nothing, Ctrl-D not the end, the display left as it
-was). Main segment +5: the console's refs and its flag.
+and a Delete, an 84-character line, `2 * 3 + 1` typed among Up, Right,
+Esc, Ctrl-L, Down and a Tab, Ctrl-D, the transcript as a IIgs screen would
+get it (`checks.repl` runs it, and five more plants: no echo, a Delete that
+erases nothing, Ctrl-D not the end, control keys passed to the driver, the
+display left as it was). Main segment +5: the console's refs and its flag.
 
 **On the emulated IIgs** (plan 2, 2026-12-05): M3 on GS/OS itself. GS/OS
 6.0.4 in MAME, with the card, launches the VM from a volume of its own, and
 it answers at `.CONSOLE` as the host does: `just a2gs-repl` types a session
-of thirteen lines -- the card's SHA-256, a file read through GS/OS, a
+of fifteen lines -- the card's SHA-256, a file read through GS/OS, a
 derivation, a 3,000-element `genList` promoted to the card, a line past 80
 columns -- and compares each answer with `nix-instantiate`'s, in about 45
 emulated seconds from power-on to the prompt ([RUNNING.md](RUNNING.md)

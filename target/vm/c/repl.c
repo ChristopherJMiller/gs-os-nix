@@ -81,7 +81,11 @@ void front_entry(void)
                     if (n) { --n; rw(0x2013, out, (void *)"\x08 \x08", 3, &got); }
                     continue;
                 }
-                rw(0x2013, out, c == '\n' ? (void *)"\r" : (void *)&c, 1, &got);   /* the echo */
+                if (c < 0x20 && c != 0x0D) {    /* the arrows, Esc, Ctrl-L: the driver's commands, */
+                    if (c != 0x09) continue;    /* not the line's -- Down is a LF, not a Return */
+                    c = ' ';                    /* Tab: a space */
+                }
+                rw(0x2013, out, (void *)&c, 1, &got);   /* the echo */
             }
             if (c == '\r' || c == '\n') break;
             if (n < LINE_MAX) src[n] = c;

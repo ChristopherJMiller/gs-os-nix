@@ -1,0 +1,13 @@
+# Too little memory for the VM (`just a2gs-repl-boot`; plan 2, final review):
+# .#a2gs-disk-repl and .#a2gs-disk-vm on a 1 MB IIgs. The launcher asks the
+# Memory Manager before it quits to /A2NIX/CVM, and says what the VM needs
+# and what is free; without that, GS/OS's Loader runs out loading the VM
+# and the machine dies: "Could not handle error $0201 FF02" (measured).
+# A key, and the launcher quits to GS/OS's Program Launcher.
+wait-text "a2nix: the VM needs [0-9]+ KB of memory, and [0-9]+ KB are free" --timeout 120
+shot $OUT/lowmem.png
+key Return
+wait-mode shr --timeout 30      # the launcher quits: GS/OS takes the display
+sleep 7                         # GS/OS's Program Launcher draws its menu bar and its list
+shot $OUT/quit.png
+status

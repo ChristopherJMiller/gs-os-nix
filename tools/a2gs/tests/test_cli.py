@@ -1,6 +1,8 @@
 """CLI refusals that need no machine (cli.py)."""
 import json
 
+import pytest
+
 from a2gs import cli
 
 
@@ -112,3 +114,29 @@ def test_type_says_when_it_was_typed(monkeypatch, capsys):
     monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=12.5))
     assert cli.cmd_type(types.SimpleNamespace(text="1 + 2\\r", name="t")) == 0
     assert capsys.readouterr().out == "at 12.500 s\n"
+
+
+def test_wait_mode_waits_for_the_display(monkeypatch, capsys):
+    # After Ctrl-D the VM quits and GS/OS's Program Launcher takes the display
+    # in super hi-res; a hung VM, the monitor and GS/OS's system death stay in
+    # text (plan 2, final review). wait-mode waits for the mode and says when.
+    import types
+    modes = iter(["text80", "text80", "shr"])
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=50.0))
+    monkeypatch.setattr(cli, "screen_of", lambda s: (next(modes), [], 51.5))
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    args = types.SimpleNamespace(mode="shr", timeout="30", wall_cap=None, name="t")
+    assert cli.cmd_wait_mode(args) == 0
+    assert capsys.readouterr().out == "at 51.500 s\n"
+
+
+def test_wait_mode_fails_saying_the_mode(monkeypatch):
+    import types
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=0.0))
+    monkeypatch.setattr(cli, "screen_of", lambda s: ("text80", ["Could not handle error $0201 FF02"], 31.0))
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    args = types.SimpleNamespace(mode="shr", timeout="30", wall_cap=None, name="t")
+    with pytest.raises(cli.Fail, match=r"not shr: 30 emulated seconds passed .*mode text80\)\nCould not handle"):
+        cli.cmd_wait_mode(args)

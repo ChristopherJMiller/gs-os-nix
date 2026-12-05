@@ -276,14 +276,20 @@ Ctrl-D quits it, and GS/OS puts up its System 6 Program Launcher.
 disks, waits for the banner, types each line of `tests/a2gs/repl.txt` with a
 Return, waits for the next prompt, and compares the answer -- its rows
 joined, a long one wraps at 80 columns -- with the host's
-(`tests/a2gs/repl.exp`, `nix-instantiate --eval --strict -E`). All thirteen
+(`tests/a2gs/repl.exp`, `nix-instantiate --eval --strict -E`). All fifteen
 lines answer as the host does: arithmetic, strings, sets, `let`, `map`,
 `toJSON`, `tryEval`, SHA-256 on the card, a derivation's `outPath`, a file
 read through GS/OS from `/A2NIX/Data`, a recursion 200 deep, a 3,000-element
 `genList` that collects and promotes to the card (7 collections, 122 KB
-promoted, 194,058 card accesses on a2min), and an 84-character line whose
-answer wraps. Then Ctrl-D, and GS/OS is still running. A wrong answer
-planted in a copy of the `.exp` fails the run, naming its line.
+promoted, 194,058 card accesses on a2min), an 84-character line whose
+answer wraps, a line typed past column 80 and erased back across the wrap
+with four Deletes (GS/OS's console driver takes a backspace at column 0 to
+column 79 of the row above, so the screen and the VM's line agree), and
+`2 * 3 + 1` typed among Up, Right, Esc, Down and a Tab, which the VM drops
+(Tab a space; plan 2's final review). Then Ctrl-D, and the display goes to
+super hi-res for GS/OS's Program Launcher (`a2gs wait-mode shr`: a hung VM,
+the monitor and GS/OS's system death stay in text). A wrong answer planted
+in a copy of the `.exp` fails the run, naming its line.
 
 - **Boot to prompt**: 43.8 to 45.7 emulated seconds over seven boots, 6.8 s
   of wall time headless.
@@ -328,7 +334,21 @@ planted in a copy of the `.exp` fails the run, naming its line.
   MAME. What broke was ours around it: the launcher's error path (a QuitGS
   to a pathname never fails to its caller), the harness under a locked
   screen (SDL's video), and `wait-text`'s trailing blanks -- "The IIgs
-  boots into our REPL" above; and the measurement's floor, here.
+  boots into our REPL" above; the measurement's floor, here; and, found by
+  plan 2's final review, a 1 MB machine (above) and the arrow keys, which
+  went to the console driver as its commands and into the line, Down ending
+  it -- a2min's console is a byte stream and never showed it.
+
+- **Too little memory** (plan 2's final review): on a 1 MB IIgs (1,152 KB
+  in all; `a2gs start --ram 1M`) the Memory Manager has 863 KB free, the
+  largest block 713, when the launcher runs. The VM's load file is 277 KB
+  and its nine regions are whole banks; quitting to it, GS/OS's Loader ran
+  out and the machine died, "Could not handle error $0201 FF02", or, once,
+  the VM loaded and said which bank the Memory Manager refused. Counting
+  the code as whole banks too, the VM needs 896 KB, and the launcher now
+  says so before it quits: "a2nix: the VM needs 896 KB of memory, and 863
+  KB are free", a key, and the Program Launcher. On 2 MB, 1,887 KB are free
+  and the REPL comes up; on 3 MB, 2,911.
 
 **Open, for the real machine**: the `$Cxxx` slowdown -- MAME's model of the
 slot bus and a2min's 1.024 MHz stretch -- on a line heavy enough in card

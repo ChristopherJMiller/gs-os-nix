@@ -220,6 +220,28 @@ def cmd_wait_text(args) -> int:
         time.sleep(0.01)                    # ~0.12 emulated s at MAME's ~12x, headless
 
 
+def cmd_wait_mode(args) -> int:
+    """Wait until the display is in MODE (text40, text80, shr, graphics): after
+    the VM quits, GS/OS's Program Launcher takes it in super hi-res, where a
+    hang, the monitor and GS/OS's system death stay in text."""
+    s = _session(args)
+    timeout = float(args.timeout)
+    cap = float(args.wall_cap) if args.wall_cap is not None else 30 + 2 * timeout
+    t0 = _ok(s.call("time"), "time").time
+    w0 = time.monotonic()
+    while True:
+        mode, rows, t = screen_of(s)
+        if mode == args.mode:
+            print(f"at {t:.3f} s")
+            return 0
+        if t - t0 > timeout or time.monotonic() - w0 > cap:
+            why = (f"{timeout:g} emulated seconds passed" if t - t0 > timeout
+                   else f"the wall-clock cap of {cap:g} s passed at {t - t0:.1f} emulated seconds")
+            screen = "\n".join(r.rstrip() for r in rows)
+            raise Fail(f"not {args.mode}: {why} (at {t:.2f} s, mode {mode})\n{screen}")
+        time.sleep(0.01)
+
+
 def in_process(name: str):
     """A script's runner: each line an a2gs command on session `name`."""
     def run(words: list[str]) -> tuple[int, str]:
@@ -409,6 +431,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--raw", action="store_true", help="the text page in any mode, rows unstripped")
     c = add("wait-text", cmd_wait_text, "wait until a regex matches the text screen")
     c.add_argument("regex")
+    c.add_argument("--timeout", default="60", help="emulated seconds (default 60)")
+    c.add_argument("--wall-cap", help="wall-clock seconds (default 30 + 2 x timeout)")
+    c = add("wait-mode", cmd_wait_mode, "wait until the display is in a mode")
+    c.add_argument("mode", choices=["text40", "text80", "shr", "graphics"])
     c.add_argument("--timeout", default="60", help="emulated seconds (default 60)")
     c.add_argument("--wall-cap", help="wall-clock seconds (default 30 + 2 x timeout)")
     c = add("run", cmd_run, "run an a2gs script")

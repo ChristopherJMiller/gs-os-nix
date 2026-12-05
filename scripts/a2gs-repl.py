@@ -8,7 +8,7 @@ banner. For each line of the session it types the line and a Return, waits
 for the whole line's echo and then for the next prompt, and compares the
 rows between -- the answer, its rows joined: a long answer wraps at 80
 columns -- with the line's answer in the .exp beside the session, the host's
-(D7). Then Ctrl-D, and GS/OS must still be running.
+(D7). Then Ctrl-D, and GS/OS's Program Launcher must take the display.
 
 Beside each line: its emulated seconds on MAME, from the last key typed (the
 Return: `a2gs type` says when) to the next prompt (`a2gs wait-text` says when
@@ -18,6 +18,11 @@ line -- `a2min --run-nix` on the line as a file, cycles at the IIgs's 2.8 MHz
 file on the volume. MAME's figure has a floor of ~1.2 emulated seconds: the
 wait is a fresh `a2gs` process, ~0.1 s of wall time at MAME's ~12x, so a
 line quicker than that reads as the floor (EMULATOR.md "Our REPL answers").
+
+A line may press keys as it is typed: `<<Delete>>`, `<<Up>>`, any name
+`a2gs key` knows. What the VM reads, and the host evaluates, is the line
+with them applied as the VM's .CONSOLE does: Delete and Left (a Ctrl-H)
+erase a character, Tab is a space, the rest are dropped.
 
   a2gs-repl.py --a2min A2MIN [--session tests/a2gs/repl.txt]
   a2gs-repl.py --update [--session tests/a2gs/repl.txt] [--nix nix-instantiate]
@@ -40,6 +45,34 @@ COLS = 80
 MHZ = 2.8e6                     # the IIgs's fast speed: a2min's cycles in seconds
 DATA = ("/A2NIX/Data/", "tests/a2gs/data/")
 BANNER = r"(?m)^a2nix REPL: ([0-9]+) bytes of C stack"
+KEY = re.compile(r"<<([A-Za-z]+)>>")
+
+
+def pieces(line):
+    """the line as typed: (False, text) and (True, a key's name), in order"""
+    out, i = [], 0
+    for k in KEY.finditer(line):
+        if k.start() > i:
+            out.append((False, line[i:k.start()]))
+        out.append((True, k.group(1)))
+        i = k.end()
+    if i < len(line):
+        out.append((False, line[i:]))
+    return out
+
+
+def effective(line):
+    """the line the VM reads: its keys applied as the VM's .CONSOLE does"""
+    s = []
+    for is_key, t in pieces(line):
+        if not is_key:
+            s.extend(t)
+        elif t in ("Delete", "Left"):
+            if s:
+                s.pop()
+        elif t == "Tab":
+            s.append(" ")
+    return "".join(s)
 
 
 def nix_build(attr):
@@ -58,7 +91,7 @@ def update(args):
     lines, exp = read_session(args.session)
     out = []
     for ln in lines:
-        p = subprocess.run([args.nix, "--eval", "--strict", "-E", ln.replace(*DATA)],
+        p = subprocess.run([args.nix, "--eval", "--strict", "-E", effective(ln).replace(*DATA)],
                            capture_output=True, text=True)
         if p.returncode != 0:
             print(f"  {ln!r}: the host rejects it:\n{p.stderr.strip()}")
@@ -93,9 +126,15 @@ class Machine:
         """the emulated time of the screen that matched"""
         return at(self.run("wait-text", regex, "--timeout", str(timeout))[1])
 
-    def type(self, text):
-        """the emulated time the last key went in"""
-        return at(self.run("type", text.replace("\\", "\\\\") + "\\r")[1])
+    def type(self, line):
+        """the line, its keys pressed in turn, and Return: the emulated time
+        the Return went in"""
+        for is_key, t in pieces(line):
+            if is_key:
+                self.run("key", t)
+            else:
+                self.run("type", t.replace("\\", "\\\\"))
+        return at(self.run("type", "\\r")[1])
 
     def rows(self):
         return self.run("text", "--raw")[1].rstrip("\n").split("\n")
@@ -159,8 +198,8 @@ def check(args):
             # answer_of finds the echo, or says it is not there
             t0 = m.type(ln)
             t1 = m.wait(r"(?m)^nix>\n*\Z", 600)
-            got = answer_of(m.rows(), ln)
-            cycles, mine = a2min_line(args.a2min, vm, ln)
+            got = answer_of(m.rows(), effective(ln))
+            cycles, mine = a2min_line(args.a2min, vm, effective(ln))
             secs = cycles / MHZ if cycles else float("nan")
             same = "ok" if got == want else f"DIFFERS: {got[:40]!r}"
             if mine != got:
@@ -169,10 +208,11 @@ def check(args):
             if got != want and bad is None:
                 bad = f"line {i}, {ln!r}: MAME's answer is {got!r}, the host's {want!r}"
         m.run("key", "Ctrl+D")
-        m.run("sleep", "5", check=False)
-        rc, out = m.run("status")
-        if '"running": true' not in out:
-            bad = bad or "after Ctrl-D the machine is not running"
+        # the VM quits, and GS/OS's Program Launcher takes the display in super
+        # hi-res, where a hang, the monitor or GS/OS's system death stay in text
+        rc, out = m.run("wait-mode", "shr", "--timeout", "30", check=False)
+        if rc != 0:
+            bad = bad or f"after Ctrl-D, no Program Launcher: {out.strip()[:300]}"
     except RuntimeError as e:
         bad = str(e)
     finally:

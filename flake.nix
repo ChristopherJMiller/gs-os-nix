@@ -58,6 +58,10 @@
         # second drive -- 520 blocks, more than the boot disk has free.
         a2gs-launch = pkgs.runCommand "a2gs-launch" { nativeBuildInputs = [ self'.orca-toolchain ]; } ''
           cp ${./target/a2gs/launch.c} launch.c
+          # the VM's banks, from the VM's own header: the launcher's need is its
+          sed -n 's/^#define REGIONS_N *\([0-9][0-9]*\).*/#define VM_BANKS \1/p' \
+            ${./target/vm/c/vm.h} > need.h
+          grep -q '^#define VM_BANKS [0-9]' need.h
           orcacc -o launch launch.c
           orcalink -o launch launch
           mkdir -p $out
@@ -401,7 +405,7 @@
         # a2min standing in for the IIgs under GS/OS (plan 2, scripts/a2min-gs.sh):
         # the harness block, the Memory Manager, the launch, the card's slot.
         a2min-gs = pkgs.runCommandCC "check-a2min-gs"
-          { nativeBuildInputs = [ pkgs.verilator ours.orca-toolchain ours.nbc ]; }
+          { nativeBuildInputs = [ pkgs.verilator pkgs.python3 ours.orca-toolchain ours.nbc ]; }
           ''
             cp -r ${self}/rtl ${self}/sim ${self}/tests ${self}/target ${self}/scripts .
             chmod -R +w .

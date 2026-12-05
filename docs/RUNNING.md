@@ -202,6 +202,7 @@ name, of letters, digits, `.`, `_` and `-`, never a path):
 | `a2gs key CHORD...` | press keys, in turn: `a2gs key Ctrl+OpenApple+Esc`, `a2gs key Down Down Return`. Names: `Return Esc Tab Delete Space Left Right Up Down Ctrl OpenApple Option Shift Reset`, letters, digits |
 | `a2gs text [--raw]` | the text screen, decoded (40 or 80 columns, MouseText as `░`); in a graphics mode it fails, saying which, unless `--raw` |
 | `a2gs wait-text REGEX [--timeout S] [--wall-cap S]` | wait until the regex matches the text screen (rows joined by newlines, each without its trailing blanks, as `a2gs text` prints it), and print the emulated time of the screen that matched; `--timeout` is emulated seconds (60), the wall-clock cap 30 + 2 x that. A failure prints the screen |
+| `a2gs wait-mode MODE [--timeout S] [--wall-cap S]` | wait until the display is in MODE -- `text40`, `text80`, `shr` (super hi-res) or `graphics` -- and print the emulated time; a failure prints the mode and the text page. After our REPL quits, GS/OS's Program Launcher takes the display in `shr` |
 | `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
 | `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
 | `a2gs ports` | MAME's input fields, for `keys.py`'s table |
@@ -255,7 +256,9 @@ and `.#a2gs-disk-vm`, a volume `A2NIX` holding the VM's load file as `CVM`
 (the same `cvm.omf` every route-0 gate runs) and `Data/HELLO.TXT`. GS/OS
 boots the first, the launcher quits to `/A2NIX/CVM`, and the VM opens
 `.CONSOLE` and prints `a2nix REPL: 20480 bytes of C stack`, then `nix> `:
-about 45 emulated seconds after power-on. To type at it yourself:
+about 45 emulated seconds after power-on. It needs 2 MB of RAM (`a2gs
+start`'s default is 8M): the VM's code and nine whole banks of 64 KB, 896 KB
+counted as the launcher counts it, beside GS/OS. To type at it yourself:
 
 ```sh
 nix run .#a2gs -- start --window \
@@ -265,19 +268,26 @@ nix run .#a2gs -- start --window \
 
 Type a Nix expression and Return: `1 + 2`, `builtins.hashString "sha256"
 "abc"` (on the card), `builtins.readFile /A2NIX/Data/hello.txt` (through
-GS/OS). Delete erases a character; a line may run past 80 columns; each line
-is its own evaluation, as `nix-instantiate --eval --strict -E`. Ctrl-D on
-an empty line quits to GS/OS's Program Launcher. `just a2gs-repl` types
+GS/OS). Delete (or Left, a Ctrl-H) erases a character, back across the
+80-column wrap too; a line may run past 80 columns; the other arrows, Esc
+and the control keys do nothing, and Tab is a space; each line is its own
+evaluation, as `nix-instantiate --eval --strict -E`. Ctrl-D on an empty
+line quits to GS/OS's Program Launcher. `just a2gs-repl` types
 `tests/a2gs/repl.txt` and compares each answer with the host's
 (`tests/a2gs/repl.exp`; `--update` writes it from `nix-instantiate`, and
-`--session FILE` types another), printing each line's emulated seconds
-beside a2min's cycles for it; `just a2gs-repl-boot` boots it with the card
-and without, and the launcher's two refusals.
+`--session FILE` types another; `<<Delete>>`, `<<Up>>` or any `a2gs key`
+name in a line presses that key there), printing each line's emulated
+seconds beside a2min's cycles for it, then presses Ctrl-D and waits for the
+Program Launcher; `just a2gs-repl-boot` boots it with the card and without,
+and the launcher's three refusals: no volume, no file, too little memory.
 
 - *"a2nix: cannot launch /A2NIX/CVM: error $0045"*: no volume `A2NIX` in the
   second drive -- start with both disks; `$0046`: the volume has no `CVM`.
   (The launcher asks before it quits: a QuitGS to a missing volume would
   have GS/OS ask for the disk instead.)
+- *"a2nix: the VM needs 896 KB of memory, and 863 KB are free"*: a machine
+  with too little RAM, here 1 MB (`--ram 1M`); start with 2M or more. A key
+  quits to the Program Launcher.
 - *No banner, the Finder or a dialog*: the first disk is not
   `.#a2gs-disk-repl`.
 - *"The video driver did not add any displays"*: an older `a2gs`, headless

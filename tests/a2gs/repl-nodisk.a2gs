@@ -4,3 +4,7 @@
 # -- and says why it cannot launch the VM on .CONSOLE, the text screen on.
 wait-text "a2nix: cannot launch /A2NIX/CVM: error \$0045" --timeout 120   # volume not found
 shot $OUT/nodisk.png
+key Return
+wait-mode shr --timeout 30      # a key, and the launcher quits: GS/OS takes the display
+sleep 7                         # GS/OS's Program Launcher draws its menu bar and its list
+shot $OUT/quit.png

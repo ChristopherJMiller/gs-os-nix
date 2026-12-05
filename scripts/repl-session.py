@@ -83,7 +83,9 @@ def transcript(data, answers):
 
 def console_lines(data):
     """What the VM makes of keys on .CONSOLE: the lines, Delete and Ctrl-H
-    applied; whether Ctrl-D ended them; the transcript's echo for each"""
+    applied, Return (CR) ending each, Tab a space and every other control key
+    dropped -- the arrows, Esc, Ctrl-L are the console driver's commands, not
+    the line's; whether Ctrl-D ended them; the transcript's echo for each"""
     out, echo, cur, e = [], [], bytearray(), bytearray()
     for b in data:
         if b == 0x04:
@@ -95,10 +97,14 @@ def console_lines(data):
                 cur.pop()
                 e += b"\x08 \x08"
             continue
-        if b in (0x0D, 0x0A):
+        if b == 0x0D:
             out.append(bytes(cur))
             echo.append(bytes(e) + b"\r")
             cur, e = bytearray(), bytearray()
+            continue
+        if b == 0x09:
+            b = 0x20
+        elif b < 0x20:
             continue
         cur.append(b)
         e.append(b)
@@ -219,6 +225,7 @@ def self_test(args):
         ("console: no echo", "(void *)&c, 1, &got);   /* the echo */", "(void *)&c, 0, &got);   /* the echo */"),
         ("console: Delete erases nothing", "if (n) { --n; rw(0x2013, out", "if (n) { rw(0x2013, out"),
         ("console: Ctrl-D does not end it", "if (c == 0x04) {", "if (c == 0x14) {"),
+        ("console: control keys reach the driver", "if (c != 0x09) continue;", "if (c != 0x09) {}"),
         ("console: the display left as it was", "        sta >0xE0C029\n", "        nop\n"),
     ]
     ok = True

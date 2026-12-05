@@ -12,5 +12,7 @@ type "builtins.hashString \"sha256\" \"abc\"\r"
 wait-text "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 shot $OUT/answers.png
 key Ctrl+D
-sleep 5                 # the machine still answers: GS/OS's Quit path
+wait-mode shr --timeout 30      # the VM quits, and GS/OS takes the display in super hi-res
+sleep 7                         # GS/OS's Program Launcher draws its menu bar and its list
+shot $OUT/quit.png
 status

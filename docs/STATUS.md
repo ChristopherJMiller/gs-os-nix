@@ -33,7 +33,7 @@
   printing the answer to standard output itself; a2min plays only the
   console, as GS/OS's would. A session of 68 typed lines answers as the host
   does (`checks.repl`). **On the emulated IIgs** (2026-12-05): GS/OS 6.0.4
-  in MAME with the card launches the VM from its own volume, and thirteen
+  in MAME with the card launches the VM from its own volume, and fifteen
   typed lines answer at `.CONSOLE` as the host does (`just a2gs-repl`,
   [EMULATOR.md](EMULATOR.md) "Our REPL answers"). Not yet on hardware.
 - **M4** — The IIgs produces a `.drv` whose hash matches the host's exactly.
