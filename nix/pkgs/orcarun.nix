@@ -14,7 +14,7 @@ stdenv.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ../../sim;
-    fileset = lib.fileset.unions [ ../../sim/orcarun.cpp ../../sim/cpu65816.h ];
+    fileset = lib.fileset.unions [ ../../sim/orcarun.cpp ../../sim/cpu65816.h ../../sim/gsos_mem.h ];
   };
 
   buildPhase = ''

@@ -60,6 +60,7 @@
 // a harness abort.
 
 #include "cpu65816.h"
+#include "gsos_mem.h"
 
 #include <algorithm>
 #include <cctype>
@@ -153,141 +154,10 @@ void put_pstring(uint32_t a, const std::string &s) {
     for (size_t i = 0; i < n; ++i) w8(a + 1 + static_cast<uint32_t>(i), static_cast<uint8_t>(s[i]));
 }
 
-// --- Memory Manager ------------------------------------------------------------------
-// Blocks are tracked host-side; handle records live in RAM so that `lda [h]`
-// works. Attributes: $8000 locked, $4000 fixed, $0300 purge level, $0010 may not
-// cross a bank, $0008 no special memory, $0004 page aligned, $0002 fixed address,
-// $0001 fixed bank.
-struct Block { uint32_t addr = 0, size = 0; uint16_t attr = 0, uid = 0; uint32_t handle = 0; };
-
-class MemMgr {
-public:
-    std::map<uint32_t, Block> blocks;       // by address
-    std::vector<uint32_t> free_handles;
-    uint32_t next_handle = HANDLE_AREA;
-
-    uint32_t new_handle_record() {
-        uint32_t h;
-        if (!free_handles.empty()) { h = free_handles.back(); free_handles.pop_back(); }
-        else {
-            if (next_handle + 20 > HANDLE_END) fatal("out of handle records (bank $E0 is full)");
-            h = next_handle; next_handle += 20;
-        }
-        for (int i = 0; i < 20; ++i) w8(h + i, 0);
-        return h;
-    }
-
-    // Find room for `size` bytes under the constraints; 0 if none.
-    uint32_t find_room(uint32_t size, uint32_t lo, uint32_t hi, bool page, bool nocross) {
-        uint32_t cand = lo;
-        auto it = blocks.lower_bound(lo);
-        for (;;) {
-            uint32_t start = cand;
-            if (page) start = (start + 0xFF) & ~0xFFu;
-            if (nocross && size <= 0x10000 && ((start >> 16) != ((start + size - 1) >> 16)))
-                start = (start + 0x10000) & ~0xFFFFu;
-            const uint32_t limit = (it == blocks.end() || it->first >= hi) ? hi : it->first;
-            if (start + size <= limit && start >= cand) return start;
-            if (it == blocks.end() || it->first >= hi) return 0;
-            cand = it->first + it->second.size;
-            ++it;
-        }
-    }
-
-    // NewHandle. Returns the handle, or 0 with err set.
-    uint32_t alloc(uint32_t size, uint16_t uid, uint16_t attr, uint32_t loc, uint16_t &err) {
-        err = 0;
-        const bool page = attr & 0x0004, nocross = (attr & 0x0010) || size <= 0x10000;
-        uint32_t lo = GEN_LO, hi = GEN_HI;
-        if (attr & 0x0002) {                        // fixed address
-            lo = loc; hi = loc + size;
-        } else if (attr & 0x0001) {                 // fixed bank
-            const uint32_t b = (loc >> 16) & 0xFF;
-            if (b == 0) { lo = BANK0_LO; hi = BANK0_HI; }
-            else { lo = b << 16; hi = (b << 16) + 0x10000; }
-        }
-        const uint32_t sz = size ? size : 1;
-        const uint32_t addr = find_room(sz, lo, hi, page, nocross);
-        if (addr == 0) { err = 0x0201; return 0; }  // memErr: out of memory
-        Block b; b.addr = addr; b.size = size; b.attr = attr; b.uid = uid;
-        b.handle = new_handle_record();
-        w32(b.handle, addr); w16(b.handle + 4, attr); w16(b.handle + 6, uid); w32(b.handle + 8, size);
-        blocks[addr] = b;
-        return b.handle;
-    }
-
-    Block *find_by_handle(uint32_t h) {
-        if (h < HANDLE_AREA || h >= next_handle || ((h - HANDLE_AREA) % 20) != 0) return nullptr;
-        const uint32_t addr = r32(h);
-        auto it = blocks.find(addr);
-        if (it == blocks.end() || it->second.handle != h) return nullptr;
-        return &it->second;
-    }
-
-    Block *find_by_addr(uint32_t a) {
-        auto it = blocks.upper_bound(a);
-        if (it == blocks.begin()) return nullptr;
-        --it;
-        if (a >= it->second.addr && a < it->second.addr + std::max<uint32_t>(1, it->second.size)) return &it->second;
-        return nullptr;
-    }
-
-    void dispose(uint32_t h) {
-        Block *b = find_by_handle(h);
-        if (!b) fatal("DisposeHandle: $%06X is not a live handle", h);
-        free_handles.push_back(h);
-        for (int i = 0; i < 20; ++i) w8(h + i, 0);
-        blocks.erase(b->addr);
-    }
-
-    void dispose_all(uint16_t uid) {
-        std::vector<uint32_t> hs;
-        for (auto &kv : blocks) if (kv.second.uid == uid) hs.push_back(kv.second.handle);
-        for (uint32_t h : hs) dispose(h);
-    }
-
-    // SetHandleSize: grow in place when possible, else move (the record's pointer
-    // changes, which is what double indirection is for).
-    uint16_t resize(uint32_t h, uint32_t nsize) {
-        Block *b = find_by_handle(h);
-        if (!b) fatal("SetHandleSize: $%06X is not a live handle", h);
-        if (nsize <= b->size) { b->size = nsize; w32(h + 8, nsize); return 0; }
-        // room right after?
-        auto it = blocks.find(b->addr);
-        auto nx = std::next(it);
-        const uint32_t limit = (nx == blocks.end()) ? RAM_BYTES : nx->first;
-        const bool cross_ok = !((b->attr & 0x0010) || nsize <= 0x10000) ||
-                              ((b->addr >> 16) == ((b->addr + nsize - 1) >> 16));
-        if (b->addr + nsize <= limit && cross_ok && b->addr + nsize <= (b->addr < 0x10000 ? BANK0_HI : GEN_HI)) {
-            b->size = nsize; w32(h + 8, nsize); return 0;
-        }
-        if (b->attr & 0xC000) {                     // locked or fixed: cannot move
-            return 0x0204;                          // lockErr
-        }
-        const bool page = b->attr & 0x0004;
-        const uint32_t lo = b->addr < 0x10000 ? BANK0_LO : GEN_LO, hi = b->addr < 0x10000 ? BANK0_HI : GEN_HI;
-        Block old = *b;
-        blocks.erase(old.addr);
-        const uint32_t naddr = find_room(nsize, lo, hi, page, true);
-        if (naddr == 0) { blocks[old.addr] = old; return 0x0201; }
-        for (uint32_t i = 0; i < old.size; ++i) w8(naddr + i, r8(old.addr + i));
-        old.addr = naddr; old.size = nsize;
-        blocks[naddr] = old;
-        w32(h, naddr); w32(h + 8, nsize);
-        return 0;
-    }
-
-    uint32_t max_block() {
-        uint32_t best = 0, cand = GEN_LO;
-        for (auto it = blocks.lower_bound(GEN_LO); ; ++it) {
-            const uint32_t limit = (it == blocks.end() || it->first >= GEN_HI) ? GEN_HI : it->first;
-            if (limit > cand) best = std::max(best, limit - cand);
-            if (it == blocks.end() || it->first >= GEN_HI) break;
-            cand = it->first + it->second.size;
-        }
-        return best;
-    }
-} mm;
+// --- Memory Manager (sim/gsos_mem.h, which a2min shares since plan 2) -----------------
+using gsmem::Block;
+void mm_fatal(const char *msg, uint32_t v) { fatal(msg, v); }
+gsmem::MemMgr mm(ram, gsmem::Pool{BANK0_LO, BANK0_HI, GEN_LO, GEN_HI, HANDLE_AREA, HANDLE_END}, mm_fatal);
 
 // --- the filesystem ------------------------------------------------------------------
 // ProDOS file types we name. The suffix `#TTAAAA` (cadius's convention) carries

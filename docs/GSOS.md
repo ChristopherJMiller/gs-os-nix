@@ -106,6 +106,34 @@ compiler: `orcarun` has one volume, the host root, follows host symlinks
 silently, and models a shell for ORCA's tools. Here the volumes are exactly
 the mounts, symlinks are the convention, and every call is read-only.
 
+The console is there with no mount (plan 2): `GetStdRefNum` (`$2037`), and
+`Read` and `Write` on the standard references, as a shell or a launcher
+gives them. `Quit` (`$2029`) ends the run, exit 0 -- the way a GS/OS
+application ends. A file call with nothing mounted stops the run, naming the
+call: the VM makes none unless a2min has told it GS/OS is there.
+
+## a2min's Memory Manager (simulation only)
+
+Since plan 2 the VM takes its memory from the Memory Manager, and a2min
+answers it as orcarun does -- the same class, `sim/gsos_mem.h`: first fit, a
+block of 64 KB or less never crossing a bank, handle records in bank `$E0`.
+Its Tool Locator (`JSL $E10000`, the call in X) has the calls the VM and its
+tests make -- `MMStartUp`, `NewHandle`, `DisposeHandle`, `FreeMem`,
+`MaxBlock`, `TotalMem` -- and stops a run at any other, naming it.
+
+The pool is an 8 MB IIgs's, as GS/OS gives it to an application: bank 0
+from `$0800` to `$BFFF`, less what is loaded there, and banks `$02`-`$7F`.
+Bank 1 is kept out, as on the IIgs. `A2MIN_RAM_BANKS=n` ends it at bank
+`n + 1`: a smaller machine.
+
+`A2MIN_OWN=1` is the ownership tripwire: from the program's entry on, a
+write is allowed only to memory someone owns -- the loaded program, its
+entry stack, page 1, a block granted and not given back. Any other write
+ends the run: `error: a write to $XXXXXX, which no one owns`. It is kept by
+256-byte page, so a block's slack in its last page passes.
+`target/gsapp/mmtest.c` and `mmfault.c` are its tests (`just a2min-gs mm
+mm-fault`).
+
 ## How it was checked
 
 - **The host's answers**, from `nix-instantiate` over `tests/fixtures/gsos/`:

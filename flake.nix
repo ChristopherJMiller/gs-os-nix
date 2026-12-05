@@ -387,7 +387,10 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            bash scripts/a2min-gs.sh ./build/a2min nbc ${ours.cvm}/cvm.bin | tee "$out"
+            mkdir gsapp
+            orcabuild -o gsapp/mmtest.bin -O target/gsapp/mmtest.c
+            orcabuild -o gsapp/mmfault.bin -O target/gsapp/mmfault.c
+            bash scripts/a2min-gs.sh ./build/a2min nbc ${ours.cvm}/cvm.bin gsapp | tee "$out"
             grep -q "^A2MIN-GS OK" "$out"
           '';
 

@@ -52,6 +52,7 @@
 #include "heapmem.h"
 #include "cpu65816.h"
 #include "gsos_fs.h"     // A2MIN_MOUNT: GS/OS's file calls, read-only (docs/GSOS.md)
+#include "gsos_mem.h"    // the Memory Manager, orcarun's (plan 2)
 
 #include <algorithm>
 #include <cctype>
@@ -75,7 +76,7 @@ namespace {
 constexpr int CARD_CYCLES_PER_CPU_CYCLE = 18;  // 50 MHz / 2.8 MHz
 constexpr int CARD_CYCLES_PER_SLOT_ACCESS = 48; // 50 MHz / 1.024 MHz
 
-constexpr uint32_t RAM_BYTES   = 0x100000;      // 1 MB: banks $00-$0F
+constexpr uint32_t RAM_BYTES   = 0x1000000;     // 16 MB: the 65816's whole address space
 constexpr uint16_t LOAD_ADDR   = 0x2000;
 constexpr uint16_t HALT_ADDR   = 0xFFFE;        // RTS from the entry point lands here
 constexpr uint16_t RESULT      = 0x0300;        // the other programs' answer (--run-bin, the self-test, the benches)
@@ -154,6 +155,41 @@ void advance(int n) {
     std::fprintf(stderr, "a2min: %s at $%06X\n", what, where);
     std::exit(3);
 }
+
+// --- The Memory Manager (sim/gsos_mem.h, orcarun's own) -------------------------
+// What GS/OS gives an application on an 8 MB IIgs, as plan 2's VM asks for it:
+// bank 0 from $0800 to $BFFF less what is loaded there, and banks $02-$7F.
+// Bank 1 is kept out, as the IIgs keeps it (it shadows the screens); banks
+// $E0-$E1 are the system's, and $E0 holds the handle records.
+// A2MIN_RAM_BANKS=n ends the pool at bank n + 1: a smaller machine.
+constexpr uint32_t MM_BANK0_LO = 0x000800, MM_BANK0_HI = 0x00C000;
+constexpr uint32_t MM_GEN_LO = 0x020000, MM_GEN_HI = 0x800000;
+constexpr uint32_t MM_HANDLES = 0xE00000, MM_HANDLES_END = 0xE10000;
+constexpr uint16_t APP_UID = 0x1002;      // the application's user ID, as orcarun's
+void mm_fatal(const char *msg, uint32_t v) {
+    std::fprintf(stderr, "a2min: Memory Manager: ");
+    std::fprintf(stderr, msg, static_cast<unsigned>(v));
+    std::fprintf(stderr, "\n");
+    std::exit(3);
+}
+gsmem::MemMgr mm(ram, gsmem::Pool{MM_BANK0_LO, MM_BANK0_HI, MM_GEN_LO, MM_GEN_HI, MM_HANDLES, MM_HANDLES_END}, mm_fatal);
+
+// The ownership tripwire (A2MIN_OWN=1; plan 2): a write is allowed only to
+// memory someone owns -- the loaded program, its entry stack, page 1, or a
+// block the Memory Manager granted and has not had back. Anything else is a
+// region used before it was asked for, or after it was given back: on a IIgs,
+// someone else's memory. Kept by 256-byte page, so a block's slack in its last
+// page is not caught; armed at the program's entry, so the launcher's own
+// writes are not the program's.
+bool own_on = false, own_armed = false;
+uint32_t own_entry = 0;                   // where the program starts: the tripwire arms there
+std::vector<uint16_t> own_pages(RAM_BYTES >> 8);
+void own_change(const gsmem::Block &b, bool granted) {
+    if (!b.size) return;
+    for (uint32_t pg = b.addr >> 8; pg <= (b.addr + b.size - 1) >> 8; ++pg)
+        own_pages[pg] = static_cast<uint16_t>(own_pages[pg] + (granted ? 1 : -1));
+}
+[[noreturn]] void own_fault(uint32_t a);
 
 // --- Slot I/O (bank 0 only) --------------------------------------------------------
 bool is_slot_io(uint32_t a) { return a >= 0xC080 && a <= 0xC0FF; }
@@ -239,6 +275,7 @@ void wr8(uint32_t a, uint8_t v) {
         return;
     }
     if (a >= RAM_BYTES) die("write outside modelled RAM", a);
+    if (own_armed && !own_pages[a >> 8] && (a >> 8) != 0x01) own_fault(a);
     if (sp_armed && a >= 0x0300 && a < 0x0400) page3_write(a);   // the harness block is the VM's own
     if (sp_armed && a < sp_floor &&
         ((a >= 0x0400 && a < 0x2000) || a >= bank0_end))
@@ -256,8 +293,10 @@ uint32_t rd24(uint32_t a) { return rd16(a) | (static_cast<uint32_t>(rd8(a + 2)) 
 // card clock advancing with every instruction.
 void dump_trace();
 bool gsos_trap();
+bool tool_trap();
 GsosFs gsos;
-bool gsos_on = false;                     // A2MIN_MOUNT given: GS/OS answers at $E100B0
+bool gsos_on = false;                     // the VM's flag: GS/OS's file calls answered (A2MIN_MOUNT)
+bool quit_called = false;                 // GS/OS's Quit ended the run
 
 struct A2Bus {
     bool halted = false;
@@ -268,7 +307,9 @@ struct A2Bus {
     // RTS from the entry point lands on HALT_ADDR; that ends the run.
     bool trap(uint32_t pcaddr) {
         if (pcaddr == HALT_ADDR || pcaddr == HALT_ADDR + 1) { halted = true; return true; }
-        if (pcaddr == 0xE100B0 && gsos_on) return gsos_trap();
+        if (pcaddr == own_entry && own_on) own_armed = true;
+        if (pcaddr == 0xE100B0) return gsos_trap();
+        if (pcaddr == 0xE10000) return tool_trap();
         return false;
     }
 
@@ -299,6 +340,13 @@ void page3_write(uint32_t a) {
     std::exit(3);
 }
 
+void own_fault(uint32_t a) {
+    std::printf("error: a write to $%06X, which no one owns, at pc $%06X\n",
+                static_cast<unsigned>(a), cpu.pcaddr());
+    std::fflush(stdout);
+    std::exit(3);
+}
+
 // GS/OS's stack entry, as orcarun's: the return address, then the call number,
 // then the parameter block's address on the stack; both are popped, and the
 // error comes back in A with carry set (docs/GSOS.md).
@@ -306,6 +354,13 @@ bool gsos_trap() {
     const uint32_t ret = rd24(cpu.sp + 1);
     const uint16_t num = rd16(cpu.sp + 4);
     const uint32_t pb = (rd16(cpu.sp + 6) | (static_cast<uint32_t>(rd16(cpu.sp + 8)) << 16)) & 0xFFFFFF;
+    if (num == 0x2029) { quit_called = true; bus.halted = true; return true; }   // Quit: the run is over
+    // The console is always there (standard input, output and error, as a
+    // shell or the launcher gives them); a file needs a volume (A2MIN_MOUNT).
+    const bool console = num == 0x2037 ||
+        ((num == 0x2012 || num == 0x2013) && (rd16(pb + 2) & 0xFF00) == 0xFF00);
+    if (!console && gsos.mounts.empty())
+        die("a GS/OS file call with no volume mounted (A2MIN_MOUNT)", num);
     const uint16_t err = gsos.call(num, pb);
     cpu.sp = static_cast<uint16_t>(cpu.sp + 9);
     cpu.pc = static_cast<uint16_t>((ret & 0xFFFF) + 1);
@@ -316,7 +371,60 @@ bool gsos_trap() {
     return true;
 }
 
+// The Tool Locator's entry: the call number in X, the parameters on the stack
+// over the return address, the results above them; the inputs are popped, and
+// the error comes back in A with carry set (Apple IIgs Toolbox Reference). Only
+// the Memory Manager calls the VM and its tests make; any other is a run that
+// does something this machine does not model, so it stops, naming it.
+bool tool_trap() {
+    const uint16_t num = cpu.x;
+    const uint32_t args = static_cast<uint32_t>(cpu.sp) + 4;   // over the 3-byte return address
+    auto w = [&](int off) { return static_cast<uint16_t>(ram[args + off] | (ram[args + off + 1] << 8)); };
+    auto l = [&](int off) { return w(off) | (static_cast<uint32_t>(w(off + 2)) << 16); };
+    int nin = 0;
+    auto rw = [&](int off, uint16_t v) { ram[args + nin + off] = v & 0xFF; ram[args + nin + off + 1] = v >> 8; };
+    auto rl = [&](int off, uint32_t v) { rw(off, v & 0xFFFF); rw(off + 2, static_cast<uint16_t>(v >> 16)); };
+    uint16_t err = 0;
+    switch (num) {
+    case 0x0202: nin = 0; rw(0, APP_UID); break;                        // MMStartUp -> user ID
+    case 0x0902: {                                                     // NewHandle(size, uid, attr, loc)
+        nin = 12;
+        const uint32_t h = mm.alloc(l(8), w(6), w(4), l(0), err);
+        rl(0, h);
+        break;
+    }
+    case 0x1002: nin = 4; mm.dispose(l(0)); break;                     // DisposeHandle
+    case 0x1B02: nin = 0; rl(0, mm.max_block()); break;                // FreeMem
+    case 0x1C02: nin = 0; rl(0, mm.max_block()); break;                // MaxBlock
+    case 0x1D02: nin = 0; rl(0, mm.pool.gen_hi); break;                // TotalMem
+    default: {
+        char what[64];
+        std::snprintf(what, sizeof what, "a toolbox call a2min does not model ($%04X)", num);
+        die(what, cpu.pcaddr());
+    }
+    }
+    const uint32_t ret = static_cast<uint32_t>(ram[cpu.sp + 1]) | (ram[cpu.sp + 2] << 8) |
+                         (static_cast<uint32_t>(ram[cpu.sp + 3]) << 16);
+    cpu.sp = static_cast<uint16_t>(cpu.sp + 3 + nin);
+    cpu.pc = static_cast<uint16_t>((ret & 0xFFFF) + 1);
+    cpu.pbr = static_cast<uint8_t>(ret >> 16);
+    cpu.a = err;
+    cpu.c = err != 0;
+    cpu.z = err == 0;
+    return true;
+}
+
 // --- Harness plumbing ----------------------------------------------------------------
+// omf2bin's stub gives the program the stack from $BFFF down to $7000 (the
+// VM's, docs/VM.md "The C stack"), and JSLs to its entry: that stack is the
+// program's, and the tripwire arms at that entry (A2MIN_OWN). Only a flat
+// image starts with the stub; the SP base is the one it loads.
+void entry_stack() {
+    mm.reserve(0x7000, 0xC000 - 0x7000, APP_UID, 0xC000);
+    if (ram[LOAD_ADDR] == 0x18 && ram[LOAD_ADDR + 1] == 0xFB && ram[LOAD_ADDR + 0x0C] == 0x22)
+        own_entry = ram[LOAD_ADDR + 0x0D] | (ram[LOAD_ADDR + 0x0E] << 8) | (ram[LOAD_ADDR + 0x0F] << 16);
+}
+
 bool load_image(const char *bin_path, size_t *size_out = nullptr) {
     std::ifstream bin(bin_path, std::ios::binary);
     if (!bin) { std::fprintf(stderr, "cannot open %s\n", bin_path); return false; }
@@ -338,14 +446,18 @@ bool load_image(const char *bin_path, size_t *size_out = nullptr) {
             p += 8;
             if (p + len > image.size() || addr + len > RAM_BYTES) { std::fprintf(stderr, "%s: GSIM chunk at $%06X (%u bytes) does not fit\n", bin_path, addr, len); return false; }
             std::memcpy(&ram[addr], &image[p], len);
+            if (len) mm.reserve(addr, len, APP_UID, 0xC000);
             if (addr < 0x10000) bank0_end = addr + len;
             p += len; total += len;
         }
         if (size_out) *size_out = total;
+        entry_stack();
         return true;
     }
     for (size_t i = 0; i < image.size(); ++i) ram[LOAD_ADDR + i] = image[i];
+    mm.reserve(LOAD_ADDR, static_cast<uint32_t>(image.size()), APP_UID, 0xC000);
     bank0_end = LOAD_ADDR + static_cast<uint32_t>(image.size());
+    entry_stack();
     if (size_out) *size_out = image.size();
     return true;
 }
@@ -913,8 +1025,6 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (mount && *mount && !gsos.mount(mount)) { std::fprintf(stderr, "A2MIN_MOUNT must be /prefix=dir\n"); return 2; }
     if (front_mode == 3 || front_mode == 4 || (front_mode == 5 && !gsos.mounts.empty())) gsos.mount("/h=/");
     if (!gsos.mounts.empty() || target_print) {     // the console is there with no volume too
-        gsos.rd = [](uint32_t a) { return rd8(a); };
-        gsos.wr = [](uint32_t a, uint8_t v) { wr8(a, v); };
         gsos_on = true;
         ram[hb_base + HB_GSOS] = gsos.mounts.empty() ? 0 : 1;
     }
@@ -1132,6 +1242,10 @@ int run_bin(const char *bin_path) {
                 static_cast<unsigned long long>(cpu.instructions),
                 static_cast<unsigned long long>(cpu.cycles));
     if (!halted) { std::printf("error: did not halt\n"); return 1; }
+    if (quit_called) {                      // a GS/OS program: what it wrote, and Quit is success
+        std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
+        return 0;
+    }
     std::printf("status: $%02X\nresult:", ram[RESULT_STAT]);
     for (int i = 0; i < 16; ++i) std::printf(" %02X", ram[RESULT + i]);
     std::printf("\n");
@@ -1254,6 +1368,15 @@ int bench_nursery(const char *bin_path) {
 
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
+    mm.on_change = own_change;
+    if (const char *o = std::getenv("A2MIN_OWN")) own_on = (o[0] == '1');
+    if (const char *b = std::getenv("A2MIN_RAM_BANKS"); b && *b) {
+        const unsigned long n = std::strtoul(b, nullptr, 0);
+        if (n < 1 || n > 0x7E) { std::fprintf(stderr, "A2MIN_RAM_BANKS must be 1..126\n"); return 2; }
+        mm.pool.gen_hi = static_cast<uint32_t>((n + 2) << 16);
+    }
+    gsos.rd = [](uint32_t a) { return rd8(a); };
+    gsos.wr = [](uint32_t a, uint8_t v) { wr8(a, v); };
     if (argc > 1 && std::string(argv[1]) == "--trace-cpu") { trace_on = true; --argc; ++argv; }
 
     if (argc >= 3 && std::string(argv[1]) == "--selftest")

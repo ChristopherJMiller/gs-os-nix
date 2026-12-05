@@ -284,8 +284,15 @@ cvm:
 
 # a2min standing in for the IIgs under GS/OS (plan 2): every case, or the
 # ones named (`just a2min-gs page3`). Also checks.a2min-gs.
-a2min-gs *cases: build-a2min cvm nbc-build
-    bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin {{cases}}
+a2min-gs *cases: build-a2min cvm nbc-build gsapp
+    bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin target/build/gsapp {{cases}}
+
+# a2min's GS/OS-world test programs (target/gsapp): the Memory Manager as the
+# VM uses it, and a write after DisposeHandle.
+gsapp:
+    mkdir -p target/build/gsapp
+    orcabuild -o target/build/gsapp/mmtest.bin -O target/gsapp/mmtest.c
+    orcabuild -o target/build/gsapp/mmfault.bin -O target/gsapp/mmfault.c
 
 # Compile one .nix and run it on the VM.
 run-nbc file: build-a2min cvm nbc-build
