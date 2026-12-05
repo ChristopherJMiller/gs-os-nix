@@ -3,4 +3,5 @@
 wait-text "a2nix proof" --timeout 150
 wait-text "no card in slot 4"
 wait-text "bye"
+card --want accesses=1          # slot 4 watched: the one ID read that says "no card" (proof.c step 3), no verb
 shot $OUT/proof-nocard.png

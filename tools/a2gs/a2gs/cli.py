@@ -288,6 +288,48 @@ def cmd_load(args) -> int:
     return 0
 
 
+# CARD-ISA.md's names for the verbs the VM writes, as a2min's `verbs:` line
+# (sim/a2min.cpp verb_name); any other prints as $xx
+VERB_NAMES = {0x10: "HASH_INIT", 0x11: "HASH_STREAM", 0x12: "HASH_FINAL", 0x15: "HASH_PUSH",
+              0x25: "RESERVE", 0x26: "GEOMETRY", 0x30: "LOOKUP", 0x40: "MARK", 0x41: "COMPACT",
+              0x50: "ALU64"}
+
+
+def card_counts(payload: str) -> tuple[int, list[tuple[str, int]]]:
+    """harness.lua's `card` answer -- `accesses N`, then `XX N` a verb, hex,
+    in order of first use -- as (accesses, [(name, count), ...])"""
+    lines = payload.split("\n")
+    accesses = int(lines[0].split()[1])
+    verbs = []
+    for ln in lines[1:]:
+        if ln.strip():
+            op, n = ln.split()
+            v = int(op, 16)
+            verbs.append((VERB_NAMES.get(v, f"${v:02X}"), int(n)))
+    return accesses, verbs
+
+
+def card_line(accesses: int, verbs: list[tuple[str, int]]) -> str:
+    return f"card: {accesses} accesses; " + (", ".join(f"{k} {n}" for k, n in verbs) or "none")
+
+
+def cmd_card(args) -> int:
+    """The program's accesses to the card's registers since boot (or the last
+    load) and each verb it wrote to CMD; --want NAME=N fails unless so"""
+    accesses, verbs = card_counts(_ok(_session(args).call("card"), "card").payload.decode())
+    line = card_line(accesses, verbs)
+    print(line)
+    have = dict(verbs, accesses=accesses)
+    for w in args.want or []:
+        name, _, n = w.partition("=")
+        if name not in VERB_NAMES.values() and name != "accesses" and not name.startswith("$"):
+            raise Fail(f"--want {w}: not a verb CARD-ISA.md names ({', '.join(VERB_NAMES.values())}), "
+                       f"$xx, or accesses")
+        if have.get(name, 0) != int(n):
+            raise Fail(f"wanted {name}={n}, got {have.get(name, 0)} ({line})")
+    return 0
+
+
 def cmd_ports(args) -> int:
     print(_ok(_session(args).call("ports"), "ports").payload.decode(), end="")
     return 0
@@ -445,6 +487,9 @@ def parser() -> argparse.ArgumentParser:
     c = add("load", cmd_load, "load a save state")
     c.add_argument("state")
     add("ports", cmd_ports, "MAME's input fields, for keys.py")
+    c = add("card", cmd_card, "the program's accesses to the card's registers, and its verbs by name")
+    c.add_argument("--want", action="append", metavar="NAME=N",
+                   help="fail unless the count is N: a verb (HASH_PUSH), $xx, or accesses")
     c = add("mouse", cmd_mouse, "the mouse, in pixels of the 640 x 200 screen: move X Y, "
             "click [X Y], down [X Y], up [X Y], drag X1 Y1 X2 Y2, calibrate")
     c.add_argument("action", choices=["move", "click", "down", "up", "drag", "calibrate"])

@@ -4,8 +4,9 @@
 wait-text "a2nix proof" --timeout 150
 wait-text "(?m)^card in slot 4"        # not "no card in slot 4"
 wait-text "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+card --want HASH_INIT=1 --want HASH_PUSH=1 --want HASH_FINAL=1   # proof.c's work, counted on the bus
 expect-fail save card         # the card's MAME device saves no state: refused once used
-wait-text "echo> "
+wait-text "(?m)^echo>$"           # the prompt (rows are matched without their trailing blanks)
 type '{ a = [ 1 "x;y" ]; b = ./c~d\\e; }\r'
 wait-text 'got: \{ a = \[ 1 "x;y" \]; b = \./c~d\\e; \}'
 wait-text "bye"

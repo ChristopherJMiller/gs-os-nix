@@ -140,3 +140,60 @@ def test_wait_mode_fails_saying_the_mode(monkeypatch):
     args = types.SimpleNamespace(mode="shr", timeout="30", wall_cap=None, name="t")
     with pytest.raises(cli.Fail, match=r"not shr: 30 emulated seconds passed .*mode text80\)\nCould not handle"):
         cli.cmd_wait_mode(args)
+
+
+def _card_reply(monkeypatch, payload: bytes):
+    import types
+    monkeypatch.setattr(cli, "_session", lambda args: types.SimpleNamespace(call=lambda *a: None))
+    monkeypatch.setattr(cli, "_ok", lambda reply, what: types.SimpleNamespace(time=9.0, payload=payload))
+
+
+def test_card_names_the_verbs(monkeypatch, capsys):
+    # harness.lua answers the program's accesses to the watched slot, then
+    # each verb written to CMD (hex opcode, count) in order of first use;
+    # the names are CARD-ISA.md's, as a2min's `verbs:` line (card on MAME, Task 2)
+    import types
+    _card_reply(monkeypatch, b"accesses 4397\n15 256\n10 1\n12 1\n")
+    assert cli.cmd_card(types.SimpleNamespace(want=None, name="t")) == 0
+    assert capsys.readouterr().out == "card: 4397 accesses; HASH_PUSH 256, HASH_INIT 1, HASH_FINAL 1\n"
+
+
+def test_card_with_no_work(monkeypatch, capsys):
+    import types
+    _card_reply(monkeypatch, b"accesses 0\n")
+    assert cli.cmd_card(types.SimpleNamespace(want=None, name="t")) == 0
+    assert capsys.readouterr().out == "card: 0 accesses; none\n"
+
+
+def test_card_unnamed_verb_in_hex(monkeypatch, capsys):
+    import types
+    _card_reply(monkeypatch, b"accesses 3\nff 1\n")
+    assert cli.cmd_card(types.SimpleNamespace(want=None, name="t")) == 0
+    assert capsys.readouterr().out == "card: 3 accesses; $FF 1\n"
+
+
+def test_card_want_names_what_differs(monkeypatch):
+    import types
+    _card_reply(monkeypatch, b"accesses 4397\n15 256\n10 1\n12 1\n")
+    with pytest.raises(cli.Fail, match=r"wanted HASH_PUSH=1, got 256 \(card: 4397 accesses; HASH_PUSH 256"):
+        cli.cmd_card(types.SimpleNamespace(want=["HASH_INIT=1", "HASH_PUSH=1"], name="t"))
+
+
+def test_card_want_a_verb_never_written(monkeypatch):
+    import types
+    _card_reply(monkeypatch, b"accesses 0\n")
+    with pytest.raises(cli.Fail, match=r"wanted LOOKUP=1, got 0"):
+        cli.cmd_card(types.SimpleNamespace(want=["LOOKUP=1"], name="t"))
+
+
+def test_card_want_accesses(monkeypatch, capsys):
+    import types
+    _card_reply(monkeypatch, b"accesses 0\n")
+    assert cli.cmd_card(types.SimpleNamespace(want=["accesses=0"], name="t")) == 0
+
+
+def test_card_want_refuses_a_name_it_does_not_know(monkeypatch):
+    import types
+    _card_reply(monkeypatch, b"accesses 0\n")
+    with pytest.raises(cli.Fail, match=r"--want HASH=1: not a verb CARD-ISA.md names"):
+        cli.cmd_card(types.SimpleNamespace(want=["HASH=1"], name="t"))

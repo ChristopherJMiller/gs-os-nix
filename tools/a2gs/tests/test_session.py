@@ -180,3 +180,14 @@ def test_a_third_disk_refused(tmp_path, monkeypatch):
     with pytest.raises(session.Refused, match="two drives"):
         session.start("u", ram="8M", card_slot=4, disks=[d, d, d], window=False,
                       keep=False, wait_ready=False)
+
+
+def test_env_watches_the_cards_slot_or_slot_4():
+    # harness.lua counts the program's accesses to the watched slot: the
+    # card's, or with no card slot 4, where it would be -- so that "the VM
+    # never touched it" is a count (card on MAME, Task 2). "Card used" (save's
+    # refusal) stays the card's alone.
+    with_card = session.mame_env({}, ctl=Path("/c"), card_slot=4)
+    assert with_card["A2GS_WATCH_SLOT"] == "4" and with_card["A2GS_CARD_SLOT"] == "4"
+    no_card = session.mame_env({"A2GS_WATCH_SLOT": "2"}, ctl=Path("/c"), card_slot=None)
+    assert no_card["A2GS_WATCH_SLOT"] == "4" and "A2GS_CARD_SLOT" not in no_card

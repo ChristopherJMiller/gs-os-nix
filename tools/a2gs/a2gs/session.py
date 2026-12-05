@@ -61,16 +61,19 @@ def mame_env(env: dict[str, str], ctl: Path, card_slot: int | None = None,
     """MAME's environment: the caller's, less LD_LIBRARY_PATH (the owner's
     login points it at a host alsa-lib built for a newer glibc, and MAME
     dies at start: GLIBC_2.43 not found), plus where the commands are and
-    the card's slot (harness.lua watches its registers). Headless, SDL's
+    the card's slot, and the slot harness.lua watches: the card's, or with
+    no card slot 4, where it would be, so that "the VM never touched it" is
+    a count (`a2gs card`). Headless, SDL's
     dummy video: `-video none` still has SDL open the desktop's display,
     and with none to give -- a locked or sleeping screen -- MAME exits at
     start ("The video driver did not add any displays", plan 2, Task 9)."""
-    out = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "A2GS_CARD_SLOT")}
+    out = {k: v for k, v in env.items() if k not in ("LD_LIBRARY_PATH", "A2GS_CARD_SLOT", "A2GS_WATCH_SLOT")}
     if not window:
         out["SDL_VIDEODRIVER"] = "dummy"
     out["A2GS_CTL"] = str(ctl)
     if card_slot is not None:
         out["A2GS_CARD_SLOT"] = str(card_slot)
+    out["A2GS_WATCH_SLOT"] = str(card_slot if card_slot is not None else 4)
     return out
 
 

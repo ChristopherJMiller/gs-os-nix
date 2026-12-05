@@ -206,6 +206,7 @@ name, of letters, digits, `.`, `_` and `-`, never a path):
 | `a2gs run SCRIPT [--out DIR]` | run a script (below); `transcript.txt` and `$OUT` in DIR |
 | `a2gs save NAME` / `load NAME` | a MAME save state in the session's `sta/` |
 | `a2gs ports` | MAME's input fields, for `keys.py`'s table |
+| `a2gs card [--want NAME=N]...` | the program's accesses to the card's registers since the start (or the last `load`), and each verb it wrote to `CMD`, by CARD-ISA.md's name, in order of first use: `card: 4397 accesses; GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1`. The harness's own `peek` and `poke` do not count. With `--no-card` slot 4 is watched all the same, so a program that never touched it reads `card: 0 accesses; none`. `--want HASH_PUSH=1` (a verb, `$xx`, or `accesses`) fails unless the count is so |
 | `a2gs mouse move X Y` / `click [X Y]` | the mouse, in pixels of the 640 x 200 super hi-res screen: `a2gs mouse click 568 31` |
 | `a2gs mouse down [X Y]` / `up [X Y]` / `drag X1 Y1 X2 Y2` | the button held, moving with it held, released: `a2gs mouse down 330 5` opens the Finder's Special menu, `a2gs mouse up 360 18` chooses its first item |
 | `a2gs mouse calibrate` | measure counts per pixel from two screenshots, into the session |

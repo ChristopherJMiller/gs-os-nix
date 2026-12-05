@@ -42,23 +42,43 @@ end
 -- A save state cannot hold the card (its MAME device saves no state), so
 -- once a program has touched it, `save` refuses. The harness's own peeks
 -- and pokes do not count.
+-- The watched slot is the card's, or with no card slot 4, where it would be
+-- (session.mame_env): there the taps count the program's accesses and each
+-- verb it writes to CMD ($C0n0), which `card` answers -- the card's work,
+-- which `just a2gs-repl` holds to a2min's line by line, and with no card a
+-- count of none (docs/superpowers/plans/2026-12-05-card-on-mame.md).
 -- The taps live in a global, as the frame notifier does: MAME removes a tap
 -- when Lua collects its object, and a local nothing refers to is collected
 -- (measured: in a local, a program's hash on the card left `save` allowed).
 local card_used = false
 local harness_access = false
+local accesses = 0
+local verb_count = {}           -- opcode -> times written to CMD
+local verb_order = {}           -- opcodes in order of first write
 a2gs_card_taps = {}
 local taps = a2gs_card_taps
-local slot = tonumber(os.getenv("A2GS_CARD_SLOT") or "")
-if slot then
-  local lo = 0xC080 + slot * 16
+local card_slot = tonumber(os.getenv("A2GS_CARD_SLOT") or "")
+local watch = tonumber(os.getenv("A2GS_WATCH_SLOT") or "") or card_slot
+if watch then
+  local lo = 0xC080 + watch * 16
   for _, bank in ipairs({ 0x00, 0x01, 0xE0, 0xE1 }) do
     local a = bank * 0x10000 + lo
-    local function used() if not harness_access then card_used = true end end
+    local function used()
+      if harness_access then return false end
+      if card_slot then card_used = true end
+      accesses = accesses + 1
+      return true
+    end
     taps[#taps + 1] = space:install_read_tap(a, a + 15, "a2gs-card-r" .. bank,
       function(offset, data, mask) used() end)
     taps[#taps + 1] = space:install_write_tap(a, a + 15, "a2gs-card-w" .. bank,
-      function(offset, data, mask) used() end)
+      function(offset, data, mask)
+        if used() and offset & 0xF == 0 then
+          local v = data & 0xFF
+          if not verb_count[v] then verb_count[v] = 0; verb_order[#verb_order + 1] = v end
+          verb_count[v] = verb_count[v] + 1
+        end
+      end)
   end
 end
 
@@ -253,6 +273,12 @@ function verbs.ports()
   return "# MAME " .. emu.app_version() .. "\n" .. table.concat(out, "\n") .. "\n"
 end
 
+function verbs.card()
+  local out = { "accesses " .. accesses }
+  for _, v in ipairs(verb_order) do out[#out + 1] = string.format("%02x %d", v, verb_count[v]) end
+  return table.concat(out, "\n") .. "\n"
+end
+
 function verbs.save(args)
   if card_used then error("card used since boot", 0) end
   machine:save(args[1])
@@ -262,6 +288,7 @@ end
 function verbs.load(args)
   machine:load(args[1])
   card_used = false
+  accesses, verb_count, verb_order = 0, {}, {}
   return after_frames(3)
 end
 
