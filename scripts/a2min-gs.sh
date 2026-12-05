@@ -166,7 +166,19 @@ case_app-return() {
         { show $rc; return 1; }
 }
 
-ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots app app-fault app-return)
+# The card's work by verb (docs/superpowers/plans/2026-12-05-card-on-mame.md,
+# Task 1): every verb written to CMD, counted, which `just a2gs-repl` holds
+# MAME's to, line by line. With no card, none.
+case_verbs() {
+    fixture eval-okay-hashstring-algos || return 1
+    grep -qE '^verbs: .*HASH_INIT [0-9]+.*HASH_FINAL [0-9]+' "$WORK/out" ||
+        { echo "  with the card: $(grep '^verbs' "$WORK/out" || echo 'no verbs line')"; return 1; }
+    fixture eval-okay-hashstring-algos A2MIN_NO_CARD=1 || return 1
+    grep -qx 'verbs: none' "$WORK/out" ||
+        { echo "  with no card: $(grep '^verbs' "$WORK/out" || echo 'no verbs line')"; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots app app-fault app-return verbs)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do

@@ -112,6 +112,34 @@ int refuse_verb = -1;
 // COMPACTs the CPU has issued: one a mature collection, counted on the bus
 // because --repl's VM clears its own counters every line
 unsigned compacts = 0;
+// Every verb written to CMD, by opcode, and the order each was first written:
+// the card's work, which `just a2gs-repl` holds MAME's to line by line
+// (docs/superpowers/plans/2026-12-05-card-on-mame.md). Counted as written,
+// before A2MIN_CARD_REFUSE's substitution.
+uint32_t verb_count[256] = {};
+std::vector<uint8_t> verb_order;
+
+// CARD-ISA.md's names for the verbs the VM writes; any other prints as $xx
+static std::string verb_name(uint8_t v) {
+    switch (v) {
+    case 0x10: return "HASH_INIT";  case 0x11: return "HASH_STREAM"; case 0x12: return "HASH_FINAL";
+    case 0x15: return "HASH_PUSH";  case 0x25: return "RESERVE";     case 0x26: return "GEOMETRY";
+    case 0x30: return "LOOKUP";     case 0x40: return "MARK";        case 0x41: return "COMPACT";
+    case 0x50: return "ALU64";
+    }
+    char b[4];
+    std::snprintf(b, sizeof b, "$%02X", v);
+    return b;
+}
+
+// `verbs: HASH_INIT 1, HASH_PUSH 3, HASH_FINAL 1` in order of first use, or `verbs: none`
+static void print_verbs() {
+    std::printf("verbs:");
+    if (verb_order.empty()) std::printf(" none");
+    for (size_t i = 0; i < verb_order.size(); ++i)
+        std::printf("%s %s %u", i ? "," : "", verb_name(verb_order[i]).c_str(), verb_count[verb_order[i]]);
+    std::printf("\n");
+}
 
 Va2nix_card *card = nullptr;
 HeapMem<Va2nix_card> heap;          // the card's off-chip heap, distinct from CPU RAM
@@ -276,6 +304,7 @@ uint8_t card_read(uint8_t off) {
 
 void card_write(uint8_t off, uint8_t v) {
     if (buslog_on) buslog_write(off, v);
+    if (off == R_CMD && verb_count[v]++ == 0) verb_order.push_back(v);
     if (off == R_CMD && v == refuse_verb) v = 0xFF;
     if (off == R_CMD && v == V_COMPACT) ++compacts;
     card->c0n_addr  = off;
@@ -1234,6 +1263,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
                 nbc_path, static_cast<unsigned long long>(cpu.instructions),
                 static_cast<unsigned long long>(cpu.cycles),
                 static_cast<unsigned long long>(slot_accesses));
+    print_verbs();
     // How deep the C stack went, from where it started in its block: what
     // stack-stress.sh sweeps over, and what a program's nesting costs (VM.md
     // "The C stack").
