@@ -4,6 +4,10 @@
  * ORCALib start-up, its own entry, which sets the data bank before it reads a
  * global, then MMStartUp for its user ID. It writes four lines to standard
  * output and quits through GS/OS:
+ *   mm: data bank $00       the data bank it was entered with: GS/OS's launch
+ *                           promises none of the program's own, and a2min's
+ *                           is $00 (the case `app`), so a program that forgot
+ *                           to set it would write its globals into bank 0
  *   mm: user id ok          MMStartUp gave a non-zero ID
  *   mm: bank at $XX0000     a 64 KB block that may not cross a bank, its first
  *                           and last bytes written and read back
@@ -34,8 +38,14 @@ void mm_entry(void)
     Handle h;
     uint8_t *p;
     uint32_t a;
+    uint16_t dbr0 = 0;
 
     asm {
+        sep #0x20
+        phb
+        pla
+        sta dbr0
+        rep #0x20
         phk
         plb
     }
@@ -46,6 +56,9 @@ void mm_entry(void)
     gs_call(0x2037, &s);                    /* GetStdRefNum: standard output */
     out = s.ref;
 
+    put("mm: data bank ");
+    put_hex(dbr0, 2);
+    put("\r");
     put(uid && !_toolErr ? "mm: user id ok\r" : "mm: no user id\r");
 
     h = NewHandle(0x10000UL, uid, attrLocked | attrFixed | attrNoCross | attrNoSpec, 0L);

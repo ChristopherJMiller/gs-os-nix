@@ -53,9 +53,11 @@
 #include "cpu65816.h"
 #include "gsos_fs.h"     // A2MIN_MOUNT: GS/OS's file calls, read-only (docs/GSOS.md)
 #include "gsos_mem.h"    // the Memory Manager, orcarun's (plan 2)
+#include "omf_load.h"    // the Loader, orcarun's (plan 2)
 
 #include <algorithm>
 #include <cctype>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -690,16 +692,35 @@ bool sp_armed = false;
 // Speed is its own roadmap item with its own gate; this is a hang detector,
 // and a program that truly never halts now costs ~12 s. The mutation runners
 // set their own budget.
+// A program launched as GS/OS launches it (--run-app, load_app): entry != 0.
+struct AppLaunch { uint32_t entry = 0, dp = 0, dp_size = 0; } app;
+
 bool run_to_halt(uint64_t budget = 2'500'000'000) {
     // A2MIN_BUDGET overrides the cycle budget: GC-stress runs of the C VM need more.
     if (const char *b = std::getenv("A2MIN_BUDGET")) budget = std::strtoull(b, nullptr, 0);
     if (const char *p = std::getenv("A2MIN_PROFILE")) profile_on = (p[0] == '1');
     if (const char *s = std::getenv("A2MIN_SYMBOLS"); s && *s && profile_on && syms.empty()) load_symbols(s);
     if (const char *b = std::getenv("A2MIN_BUSLOG")) buslog_on = (b[0] == '1');
-    cpu.reset(LOAD_ADDR);
     bus.halted = false;
-    const uint16_t seed = HALT_ADDR - 1;
-    cpu.push16(seed);
+    if (app.entry) {
+        // GS/OS's launch: native, A the user ID, D the direct page, S its top,
+        // DBR $00 (GS/OS promises the program none of its own), PBR/PC the
+        // entry. An RTL from the entry lands on the halt.
+        cpu.reset(0);
+        cpu.e = false; cpu.m = false; cpu.xf = false;
+        cpu.dbr = 0;
+        cpu.dp = static_cast<uint16_t>(app.dp);
+        cpu.sp = static_cast<uint16_t>(app.dp + app.dp_size - 1);
+        cpu.push8(0);
+        cpu.push16(static_cast<uint16_t>(HALT_ADDR - 1));
+        cpu.a = APP_UID;
+        cpu.pbr = static_cast<uint8_t>(app.entry >> 16);
+        cpu.pc = static_cast<uint16_t>(app.entry & 0xFFFF);
+    } else {
+        cpu.reset(LOAD_ADDR);
+        const uint16_t seed = HALT_ADDR - 1;
+        cpu.push16(seed);
+    }
     sp_armed = false;
     while (!bus.halted && cpu.cycles < budget) {
         if (sp_watch && !sp_floor) {                    // has the VM moved S into its block?
@@ -1321,6 +1342,95 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     return 0;
 }
 
+// --- Launch an OMF program as GS/OS does ------------------------------------------
+//
+//   a2min --run-app <load-file>
+//
+// The Loader orcarun has (sim/omf_load.h) loads it: each static segment a block
+// of its own where the Memory Manager grants it -- locked and fixed, inside one
+// bank when the linker asks (banksize $10000, as ORCA's does), page-aligned for
+// an ALIGN of a page or more, never in bank 0 or 1 -- and every relocation
+// applied. RAM starts zeroed, so what no record writes (DS) is zero, as the
+// Loader leaves it. The direct-page/stack segment, or 4 KB when there is none,
+// comes from bank 0, which is otherwise GS/OS's but for A2MIN_BANK0_FREE bytes
+// (default the VM's whole stack) left to the program. The launch is
+// run_to_halt's (AppLaunch). Quit ends the run; an RTL from the entry is an
+// error, since under GS/OS there is nothing to return to.
+[[noreturn]] void app_fatal(const char *fmt, ...) {
+    std::va_list ap;
+    va_start(ap, fmt);
+    std::fprintf(stderr, "a2min: ");
+    std::vfprintf(stderr, fmt, ap);
+    std::fprintf(stderr, "\n");
+    va_end(ap);
+    std::exit(2);
+}
+
+struct A2Host {
+    static constexpr uint16_t user_id = APP_UID;
+    static uint8_t  r8(uint32_t a) { return ram[a & 0xFFFFFF]; }
+    static uint16_t r16(uint32_t a) { return static_cast<uint16_t>(r8(a) | (r8(a + 1) << 8)); }
+    static uint32_t r32(uint32_t a) { return r16(a) | (static_cast<uint32_t>(r16(a + 2)) << 16); }
+    static void w8(uint32_t a, uint8_t v) { ram[a & 0xFFFFFF] = v; }
+    static void w16(uint32_t a, uint16_t v) { w8(a, v & 0xFF); w8(a + 1, v >> 8); }
+    static void w24(uint32_t a, uint32_t v) { w16(a, v & 0xFFFF); w8(a + 2, (v >> 16) & 0xFF); }
+    template <class... A> [[noreturn]] static void fatal(const char *fmt, A... a) { app_fatal(fmt, a...); }
+};
+
+bool load_app(const char *path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) { std::fprintf(stderr, "cannot open %s\n", path); return false; }
+    const std::vector<uint8_t> image((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::fill(ram.begin(), ram.end(), 0);
+    // Bank 0 as GS/OS leaves it to an application: one free run at its top,
+    // under $C000 -- the direct page and stack, then A2MIN_BANK0_FREE bytes --
+    // and the rest GS/OS's.
+    uint32_t dp_size = 0x1000;
+    for (const omf::Segment &s : omf::parse<A2Host>(image, path))
+        if (!s.express && (s.kind & 0x1F) == 0x12) dp_size = std::max<uint32_t>(s.length, 1);
+    const uint32_t run = ((dp_size + 0xFF) & ~0xFFu) + (bank0_free & ~0xFFu);
+    if (run > MM_BANK0_HI - MM_BANK0_LO)
+        app_fatal("A2MIN_BANK0_FREE: the stack and %u bytes are more than bank 0 has", bank0_free);
+    if (MM_BANK0_HI - run > MM_BANK0_LO) mm.reserve(MM_BANK0_LO, MM_BANK0_HI - run - MM_BANK0_LO, SYS_UID, 0xC000);
+    const omf::Loaded L = omf::load<A2Host>(image, path, [&](const omf::Segment &s, uint32_t size, bool dpstack) {
+        uint16_t attr = 0xC000 | (dpstack ? 0x0005 : 0x0000);   // locked, fixed; the DP/stack in bank 0, page-aligned
+        if (s.align >= 0x100) attr |= 0x0004;
+        if (s.banksize == 0x10000) attr |= 0x0010;
+        uint16_t err;
+        const uint32_t h = mm.alloc(size, APP_UID, attr, 0, err);
+        if (!h) app_fatal("%s: no room for segment %u (%u bytes): error $%04X", path, s.segnum, size, err);
+        return A2Host::r32(h);
+    });
+    app.entry = L.entry;
+    app.dp = L.dp_addr;
+    app.dp_size = L.dp_size;
+    if (!app.dp_size) {
+        uint16_t err;
+        const uint32_t h = mm.alloc(0x1000, APP_UID, 0xC005, 0, err);
+        if (!h) app_fatal("%s: no room in bank 0 for the 4 KB direct page and stack: error $%04X", path, err);
+        app.dp = A2Host::r32(h);
+        app.dp_size = 0x1000;
+    }
+    own_entry = L.entry;
+    return true;
+}
+
+int run_app(const char *path) {
+    if (!load_app(path)) return 2;
+    your_card_only = true;                      // a GS/OS application reaches only Your Card's slot
+    bring_up_card();
+    const bool halted = run_to_halt();
+    card->final();
+    delete card;
+    std::printf("a2min --run-app %s: %llu instructions, %llu CPU cycles\n", path,
+                static_cast<unsigned long long>(cpu.instructions),
+                static_cast<unsigned long long>(cpu.cycles));
+    std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
+    if (!halted) { std::printf("error: did not halt\n"); return 1; }
+    if (!quit_called) { std::printf("error: the program returned instead of calling Quit\n"); return 3; }
+    return 0;
+}
+
 // --- Run a bare binary and report the result area ---------------------------------
 //
 //   a2min --run-bin <bin>
@@ -1489,6 +1599,9 @@ int main(int argc, char **argv) {
 
     if (argc >= 3 && std::string(argv[1]) == "--run-bin")
         return run_bin(argv[2]);
+
+    if (argc >= 3 && std::string(argv[1]) == "--run-app")
+        return run_app(argv[2]);
 
     if (argc >= 4 && std::string(argv[1]) == "--run-nbc")
         return run_nbc(argv[2], argv[3], false);

@@ -146,6 +146,30 @@ image region, or the source and its name into the source region, where the
 harness block says they are. (`WDM` is a no-op on a 65816; a2min stops at
 any other operand, and orcarun at any `WDM`.)
 
+## a2min's Loader and launch (simulation only)
+
+`a2min --run-app FILE` launches an OMF load file as GS/OS launches an
+application (plan 2, Task 6), with orcarun's Loader -- the same code,
+`sim/omf_load.h`, that orcarun runs ORCA's tools with and omf2bin places the
+VM with. Each static segment is a block of its own where the Memory Manager
+grants it: locked and fixed, inside one bank when the linker asks (ORCA's
+says a bank, `$10000`), page-aligned for an `ALIGN` of a page or more, and
+never in bank 0 or 1. Every relocation is applied; what no record writes is
+zero. The direct-page/stack segment, or 4 KB when there is none, comes from
+bank 0, where one free run is left at the top under `$C000` -- the stack,
+then `A2MIN_BANK0_FREE` bytes for the program to ask for -- and the rest is
+GS/OS's. At entry: native mode, `A` the user ID, `D` the direct page, `S` its
+top, **`DBR` `$00`** -- GS/OS promises a program no data bank of its own, so
+it sets its own before it reads a global -- and `PBR`/`PC` the first code
+segment's entry. `Quit` ends the run (exit 0); an `RTL` from the entry ends
+it with `error: the program returned instead of calling Quit` (exit 3).
+`just a2min-gs app app-fault app-return` runs `mmtest`, `mmfault` and
+`retapp` (`target/gsapp`) so, with the ownership tripwire on. `mmtest` says
+which data bank it was entered with (`mm: data bank $00`), and built without
+its `PHK PLB` is caught writing its first global into bank 0. (`mmfault`'s
+freed block asks for a page of its own: the tripwire is kept by page, and
+launched, a 256-byte block would share its page with the program's code.)
+
 ## How it was checked
 
 - **The host's answers**, from `nix-instantiate` over `tests/fixtures/gsos/`:

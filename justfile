@@ -287,12 +287,14 @@ cvm:
 a2min-gs *cases: build-a2min cvm nbc-build gsapp
     bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin target/build/gsapp {{cases}}
 
-# a2min's GS/OS-world test programs (target/gsapp): the Memory Manager as the
-# VM uses it, and a write after DisposeHandle.
+# a2min's GS/OS-world test programs (target/gsapp), each a .bin and the OMF
+# load file beside it (.omf, for --run-app): the Memory Manager as the
+# VM uses it, a write after DisposeHandle, and a program that returns.
 gsapp:
     mkdir -p target/build/gsapp
     orcabuild -o target/build/gsapp/mmtest.bin -O target/gsapp/mmtest.c
     orcabuild -o target/build/gsapp/mmfault.bin -O target/gsapp/mmfault.c
+    orcabuild -o target/build/gsapp/retapp.bin -O target/gsapp/retapp.c
 
 # Compile one .nix and run it on the VM.
 run-nbc file: build-a2min cvm nbc-build

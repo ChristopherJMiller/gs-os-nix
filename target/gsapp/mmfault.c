@@ -1,7 +1,9 @@
 /* mmfault.c -- a write into a block the program has given back (plan 2; the
  * cases `mm-fault` and `app-fault` of scripts/a2min-gs.sh). a2min must stop
  * it: nobody owns that memory. On a IIgs it would land on whatever the Memory
- * Manager gave out next. */
+ * Manager gave out next. The block is a page of its own (attrPage, 256 bytes):
+ * the tripwire is kept by page, and launched (--run-app) the block would
+ * otherwise share its page with the program's code, still owned. */
 #pragma noroot
 #pragma optimize 15
 
@@ -23,7 +25,7 @@ void mf_entry(void)
         plb
     }
     uid = MMStartUp();
-    h = NewHandle(0x100UL, uid, attrLocked | attrFixed, 0L);
+    h = NewHandle(0x100UL, uid, attrLocked | attrFixed | attrPage, 0L);
     p = (uint8_t *)*h;
     DisposeHandle(h);
     p[0x10] = 1;                            /* nobody's now */

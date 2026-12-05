@@ -45,6 +45,16 @@ show() { echo "  exit $1:"; tail -4 "$WORK/lines" | cut -c1-200 | sed 's/^/  /';
 # The Memory Manager as the VM asks it (Task 2): a user ID, a whole bank that
 # is not bank 0 or 1, bank 0's largest block, and Quit -- every write to
 # memory the program owns.
+# launch FILE [VAR=VALUE...]: the program's OMF load file, launched as GS/OS
+# launches it (a2min --run-app, Task 6); the output in $WORK/lines.
+launch() {
+    local file=$1 rc
+    shift
+    env "$@" "$A2MIN" --run-app "$GSAPP/$file" > "$WORK/out" 2>&1
+    rc=$?
+    tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
+    return $rc
+}
 mm_lines() {
     grep -qx 'mm: user id ok' "$WORK/lines" &&
     grep -qE '^mm: bank at \$([0-7][0-9A-F]|[0-9A-F][0-9A-F])0000$' "$WORK/lines" &&
@@ -130,7 +140,29 @@ case_slots() {
     [ "${n:-0}" -ge 1000 ] || { echo "  the card was not used: ${n:-no} slot accesses"; return 1; }
 }
 
-ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots)
+# The launch (Task 6): the same programs' OMF load files, as GS/OS's Loader
+# places them -- each segment where the Memory Manager grants it, never bank 0
+# or 1, a direct page and stack from bank 0 -- entered with DBR $00, which a
+# program must set for itself before it reads a global (the ownership
+# tripwire is on). Quit ends the run; returning from the entry is an error.
+case_app() {
+    launch mmtest.omf A2MIN_OWN=1
+    local rc=$?
+    [ $rc -eq 0 ] && mm_lines && grep -qx 'mm: data bank $00' "$WORK/lines" || { show $rc; return 1; }
+}
+case_app-fault() {
+    launch mmfault.omf A2MIN_OWN=1
+    local rc=$?
+    [ $rc -eq 3 ] && grep -q 'which no one owns' "$WORK/lines" || { show $rc; return 1; }
+}
+case_app-return() {
+    launch retapp.omf A2MIN_OWN=1
+    local rc=$?
+    [ $rc -eq 3 ] && grep -qx 'error: the program returned instead of calling Quit' "$WORK/lines" ||
+        { show $rc; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots app app-fault app-return)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do
