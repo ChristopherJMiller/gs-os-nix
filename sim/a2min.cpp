@@ -82,7 +82,6 @@ constexpr uint16_t HALT_ADDR   = 0xFFFE;        // RTS from the entry point land
 constexpr uint16_t RESULT      = 0x0300;        // the other programs' answer (--run-bin, the self-test, the benches)
 constexpr uint16_t RESULT_STAT = 0x0320;
 constexpr uint16_t SELFTEST_RESULT = 0x0400;    // the native self-test's word table
-constexpr uint32_t NBC_BASE    = 0x030000;      // where --run-nbc places the image: bank 3 (docs/VM.md)
 constexpr size_t   NBC_MAX     = 0xFFF0;
 // The VM's harness block (target/vm/c/vm.h struct harness): 256 bytes of its
 // own globals, at the offsets page 3 had until plan 2, found once a run by its
@@ -93,6 +92,7 @@ constexpr uint32_t HB_RESULT = 0x00, HB_DIAG = 0x10, HB_STAT = 0x20,      // RES
                    HB_GSOS = 0x34, HB_MATURE_STRESS = 0x35, HB_FRONT_MODE = 0x36, HB_PRINT = 0x37,
                    HB_SRC_LEN = 0x38, HB_FLAGS_END = 0x3A, HB_STATS = 0x40, HB_SIG = 0xE0;
 constexpr char HB_SIGNATURE[] = "A2NIXHB1";
+constexpr uint32_t HB_REGION = 0x70;
 
 int card_slot = 4;
 // A2MIN_CARD_REFUSE=<verb>: the card answers that verb E_BADVERB, as a card
@@ -275,11 +275,11 @@ void wr8(uint32_t a, uint8_t v) {
         return;
     }
     if (a >= RAM_BYTES) die("write outside modelled RAM", a);
-    if (own_armed && !own_pages[a >> 8] && (a >> 8) != 0x01) own_fault(a);
     if (sp_armed && a >= 0x0300 && a < 0x0400) page3_write(a);   // the harness block is the VM's own
     if (sp_armed && a < sp_floor &&
         ((a >= 0x0400 && a < 0x2000) || a >= bank0_end))
         stack_overflow("a write to", a);
+    if (own_armed && !own_pages[a >> 8] && (a >> 8) != 0x01) own_fault(a);
     ram[a] = v;
 }
 
@@ -294,6 +294,7 @@ uint32_t rd24(uint32_t a) { return rd16(a) | (static_cast<uint32_t>(rd8(a + 2)) 
 void dump_trace();
 bool gsos_trap();
 bool tool_trap();
+void wdm_hook(uint8_t sig, uint32_t at);
 GsosFs gsos;
 bool gsos_on = false;                     // the VM's flag: GS/OS's file calls answered (A2MIN_MOUNT)
 bool quit_called = false;                 // GS/OS's Quit ended the run
@@ -314,6 +315,7 @@ struct A2Bus {
     }
 
     void cycles(int n) { advance(n * CARD_CYCLES_PER_CPU_CYCLE); }
+    void wdm(uint8_t sig, uint32_t at) { wdm_hook(sig, at); }
 
     [[noreturn]] void die(const char *what, uint32_t where) { dump_trace(); ::die(what, where); }
 };
@@ -391,6 +393,10 @@ bool tool_trap() {
         nin = 12;
         const uint32_t h = mm.alloc(l(8), w(6), w(4), l(0), err);
         rl(0, h);
+        // GS/OS clears nothing it grants: junk, so a program that counts on
+        // zeroes fails here and not only on a IIgs
+        if (!err) if (const gsmem::Block *b = mm.find_by_handle(h))
+            std::fill(ram.begin() + b->addr, ram.begin() + b->addr + b->size, static_cast<uint8_t>(0xA5));
         break;
     }
     case 0x1002: nin = 4; mm.dispose(l(0)); break;                     // DisposeHandle
@@ -920,17 +926,21 @@ std::string fmt_value(uint32_t ptr, int depth, std::unordered_set<uint32_t> &see
 //
 //   a2min --run-nbc <cvm.bin> <fixture.nbc>
 //
-// Loads the VM (target/vm/c, flattened by omf2bin) at $2000 and the fixture at
-// NBC_BASE in bank 3, runs to the halt, and
+// Loads the VM (target/vm/c, flattened by omf2bin) at $2000, puts the fixture
+// in the image region when the VM has its regions (the WDM, below), runs to
+// the halt, and
 // prints the VM's answer in Nix syntax on a `result:` line (or `error: E_NAME`), which
 // is what scripts/scoreboard.py compares with the corpus's .exp files. The result
 // contract is BYTECODE.md "Result reporting".
 //
-// a2min --lex VM file.nix instead puts the SOURCE in its bank (SRC_BASE) and
+// a2min --lex VM file.nix instead puts the SOURCE in its region (SRC_BASE) and
 // asks the VM for its tokens (vm.h FRONT_MODE_ADDR): the on-target compiler's
 // first stage, printed as `nbc --tokens` prints rnix's, less the names
 // (docs/COMPILER.md, scripts/front-diff.py).
-constexpr uint32_t SRC_BASE = 0x0D0000, FRONT_OUT = 0x0F0000;
+// The VM's regions (target/vm/c/memory.c), as its harness block names them
+// once it has them: the slots of HB_REGION.
+constexpr int RG_IMAGE = 2, RG_SOURCE = 5, RG_FRONT_OUT = 7;
+uint32_t region(int i);
 uint8_t front_mode = 0;                   // 0 run the image; 1 --lex; 2 --cst; 3 --ast; 4 --compile;
                                           // 5 --run-nix, compiled on the target and run;
                                           // 6 --repl, lines typed (M3)
@@ -944,8 +954,31 @@ bool printed_as(const std::string &want) {
     return false;
 }
 
+// The run's input, held until the VM has its regions: at its WDM $A2
+// (memory.c regions_init) a2min puts the .nbc image in the image region, or
+// the source and its name in the source region, where the harness block now
+// says they are. On a IIgs WDM does nothing; any other operand is a program
+// a2min does not know.
+std::vector<uint8_t> wdm_image, wdm_src;
+std::string wdm_name;
+bool wdm_seen = false;
+uint32_t region(int i) { return static_cast<uint32_t>(ram32(hb_base + HB_REGION + 4 * i)) & 0xFFFFFF; }
+void wdm_hook(uint8_t sig, uint32_t at) {
+    if (sig != 0xA2 || !hb_base || wdm_seen) die("a WDM a2min does not know, or a second", at);
+    wdm_seen = true;
+    if (!wdm_image.empty())
+        std::copy(wdm_image.begin(), wdm_image.end(), ram.begin() + region(RG_IMAGE));
+    if (!wdm_src.empty() || !wdm_name.empty()) {
+        const uint32_t at_src = region(RG_SOURCE);
+        std::copy(wdm_src.begin(), wdm_src.end(), ram.begin() + at_src);
+        std::copy(wdm_name.begin(), wdm_name.end(), ram.begin() + at_src + 0xFF00);
+        ram[at_src + 0xFF00 + wdm_name.size()] = 0;
+    }
+}
+
 int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (!load_image(vm_path) || !find_harness(vm_path)) return 2;
+    own_on = true;                              // the VM writes only what it was given (plan 2)
     // Every flag, so the block's own defaults (the REPL, GS/OS, printing: what
     // the IIgs runs with, where nobody sets them) never leak into a run.
     for (uint32_t i = HB_GC_STRESS; i < HB_FLAGS_END; ++i) ram[hb_base + i] = 0;
@@ -1042,7 +1075,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         if (!f) { std::fprintf(stderr, "cannot open %s\n", nbc_path); return 2; }
         const std::vector<uint8_t> src((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         if (src.size() > 0xFF00) { std::fprintf(stderr, "%s: %zu bytes; the source bank holds 65,280\n", nbc_path, src.size()); return 2; }
-        for (size_t i = 0; i < src.size(); ++i) ram[SRC_BASE + i] = src[i];
+        wdm_src = src;
         {   // its name (front.h SRC_NAME), at the top of the source bank: for --ast,
             // its GS/OS pathname under the host root mounted at /h -- its imports
             // resolve against it, wherever they lead -- else its last component
@@ -1051,8 +1084,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
             if (front_mode >= 3 && realpath(nbc_path, real)) name = std::string("/h") + real;
             else name = name.substr(name.find_last_of('/') + 1);
             if (name.size() > 255) { std::fprintf(stderr, "%s: a pathname of 256 bytes or more\n", nbc_path); return 2; }
-            for (size_t i = 0; i < name.size(); ++i) ram[SRC_BASE + 0xFF00 + i] = static_cast<uint8_t>(name[i]);
-            ram[SRC_BASE + 0xFF00 + name.size()] = 0;
+            wdm_name = name;
         }
         ram[hb_base + HB_FRONT_MODE] = front_mode;
         ram[hb_base + HB_SRC_LEN] = static_cast<uint8_t>(src.size());
@@ -1066,16 +1098,22 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
             std::fprintf(stderr, "%s: %zu bytes; the VM accepts 1..%zu\n", nbc_path, nbc.size(), NBC_MAX);
             return 2;
         }
-        for (size_t i = 0; i < nbc.size(); ++i) ram[NBC_BASE + i] = nbc[i];
+        wdm_image = nbc;
         read_chunk_kinds(nbc);
     }
     bring_up_card();
     const bool halted = run_to_halt();
     card->final();
     delete card;
-    if (front_mode == 5) {                  // the image the target compiled, for the printer's lambdas
+    const uint32_t NBC_BASE = region(RG_IMAGE), FRONT_OUT = region(RG_FRONT_OUT);
+    if (front_mode == 5 && wdm_seen) {      // the image the target compiled, for the printer's lambdas
         const uint32_t n = std::min<uint32_t>(r16at(NBC_BASE, 8) | (r16at(NBC_BASE, 10) << 16), NBC_MAX);
         read_chunk_kinds(std::vector<uint8_t>(&ram[NBC_BASE], &ram[NBC_BASE] + n));
+    }
+    // The VM quit before it ran: it said why, on standard output
+    if (quit_called && ram[hb_base + HB_STAT] == 0) {
+        std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
+        return 1;
     }
 
     if (front_mode == 6) {                  // the session as the VM wrote it, and nothing else
@@ -1097,6 +1135,14 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     {
         const unsigned top = ram[0x2009] | (ram[0x200A] << 8);
         if (sp_low <= top) std::printf("  stack: lowest S $%04X, %u bytes under the top\n", sp_low, top - sp_low);
+    }
+    // Where the Memory Manager put the regions (HB_REGION's order: nursery,
+    // stage, image, windows, scratch, source, front, front_out, the
+    // compiler's scratch): their banks
+    if (wdm_seen) {
+        std::printf("  regions:");
+        for (int i = 0; i < 9; ++i) std::printf(" $%02X", region(i) >> 16);
+        std::printf("\n");
     }
     // The VM's phase counters (target/vm/c/vm.h STATS_ADDR, in the harness block): how many times each
     // expensive thing happened. Printed even when the run did not halt, which is
@@ -1370,6 +1416,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     mm.on_change = own_change;
     if (const char *o = std::getenv("A2MIN_OWN")) own_on = (o[0] == '1');
+    if (const char *t = std::getenv("A2MIN_MM_TOP")) mm.top_down = (t[0] == '1');
     if (const char *b = std::getenv("A2MIN_RAM_BANKS"); b && *b) {
         const unsigned long n = std::strtoul(b, nullptr, 0);
         if (n < 1 || n > 0x7E) { std::fprintf(stderr, "A2MIN_RAM_BANKS must be 1..126\n"); return 2; }

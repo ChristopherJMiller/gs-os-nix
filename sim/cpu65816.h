@@ -434,7 +434,7 @@ struct Cpu65816 {
         case 0x00: bus.die("BRK (no interrupt model)", op_pc);
         case 0x02: bus.die("COP (no interrupt model)", op_pc);
         case 0x40: bus.die("RTI (no interrupt model)", op_pc);
-        case 0x42: bus.die("WDM", op_pc);
+        case 0x42: bus.wdm(fetch8(), op_pc); break;                                   // WDM: the harness's
         case 0xCB: bus.die("WAI (no interrupt model)", op_pc);
         case 0xDB: bus.die("STP", op_pc);
 

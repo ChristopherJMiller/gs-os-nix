@@ -1,8 +1,8 @@
 # CPU cycles per benchmark (scripts/bench.py; rewritten by --update).
 # a2min is cycle-exact: slower fails the check, faster asks for --update.
-attrs 22390076
-derivations 8777992
-foldl-strict 33909226
-recursion 45709690
-strings 49784695
-tail-calls 48220461
+attrs 22352913
+derivations 8764751
+foldl-strict 33269425
+recursion 45280698
+strings 49106993
+tail-calls 47915087

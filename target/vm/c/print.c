@@ -7,9 +7,9 @@
  * and runs no bytecode and allocates nothing, so nothing moves under it. It
  * takes no views: every object is read where it lives, in place or across
  * the bus (card_read_at), so the window ring is never involved. It is
- * iterative, its stack of open lists and sets in bank 12 (the compiler's,
+ * iterative, its stack of open lists and sets in the compiler's scratch bank (its own,
  * free at run time), so nesting costs no C stack; what it has printed is a
- * table in bank 7 (a primop's scratch, free once the run is over). It never
+ * table in the scratch bank (a primop's, free once the run is over). It never
  * fails: whatever it cannot print, it says.
  */
 #pragma noroot
@@ -24,16 +24,16 @@ segment "print";
 
 #define DEPTH_MAX   1000                    /* a2min's printer's too: <DEEP> past it */
 #define COUNT_MAX   0x4000UL                /* a list's or set's: past it, not one (<OOB>) */
-#define SEEN        ((obj_t **)0x00070000UL) /* bank 7: the lists and sets printed */
+#define SEEN        ((obj_t **)scratch_base) /* the scratch bank: the lists and sets printed */
 #define SEEN_N      8192U                   /* 32 KB, cleared each time */
 #define SEEN_FULL   6144U                   /* three quarters: probes stay short */
-#define FRAMES      ((struct frame *)FRONT_SCRATCH)   /* bank 12: the open lists and sets */
-#define OUT         ((uint8_t *)FRONT_CANON)          /* bank 12: the text, flushed as it fills */
+#define FRAMES      ((struct frame *)FRONT_SCRATCH)   /* the compiler's scratch: the open lists and sets */
+#define OUT         ((uint8_t *)FRONT_CANON)          /* the compiler's scratch: the text, flushed as it fills */
 #define OUT_N       0x2000U
 
 struct frame { obj_t *p; uint16_t i, n, depth; uint8_t tag, pad; };
 
-/* The printer's state, in bank 12's top with the compiler's (front.h
+/* The printer's state, in the top of the compiler's scratch bank, with its registers (front.h
  * FRONT_CSTATE): no static of its own, so bank 0 pays nothing */
 struct pstate { uint16_t out, ref, nseen, nframes; uint8_t full; };
 #define PS (*(struct pstate *)(FRONT_CSTATE + 0x80UL))
@@ -95,7 +95,7 @@ static uint8_t head(obj_t *p, uint32_t *aux)
 }
 
 /* --- what has been printed (a2min's seen set) ------------------------------------------------ */
-/* 1 if p was printed before; else it is now. Linear probing over bank 7. */
+/* 1 if p was printed before; else it is now. Linear probing over the scratch bank. */
 static int seen(obj_t *p)
 {
     uint16_t h = (uint16_t)((LOW16(p) >> 2) ^ HI16(p)) & (SEEN_N - 1);

@@ -885,7 +885,7 @@ void prim_toxml(void)
 
 /* Nix's prim_fromTOML: the string, without context, parsed as toml11 parses
  * it (toml.c), then its visit -- a table a set, an array a list, a NUL in a
- * key or a string an error (forceNoNullByte). toml.c's tree is in bank 7,
+ * key or a string an error (forceNoNullByte). toml.c's tree is in the scratch bank,
  * which no collection touches: the value is sized from it first and reserved
  * at once, so building it cannot collect, and needs no stack. */
 _Noreturn void tm_fail(uint8_t why)

@@ -8,7 +8,7 @@
  * GS/OS separator. GS/OS has no symlinks; ours are files of type $F1, aux
  * type "NSL", holding their target (D30), and the VM resolves them itself as
  * Nix's SourceAccessor::resolveSymlinks does. The path being walked, what is
- * left of it and a link's target live in bank 7, the scratch bank (VM.md):
+ * left of it and a link's target live in the scratch bank (VM.md):
  * none of this runs bytecode once the argument is forced.
  */
 #pragma noroot
@@ -18,10 +18,10 @@
 
 segment "gsos";
 
-#define G_RES   ((uint8_t *)0x00070000UL)   /* GSString: the path so far, what GS/OS is given */
-#define G_REST  ((uint8_t *)0x00071000UL)   /* the components still to walk */
-#define G_TMP   ((uint8_t *)0x00072000UL)   /* a link's target; a ResultBuf for a name or a value */
-#define G_SPLICE ((uint8_t *)0x00073000UL)  /* a target spliced before the rest */
+#define G_RES   ((uint8_t *)scratch_base)              /* GSString: the path so far, what GS/OS is given */
+#define G_REST  ((uint8_t *)(scratch_base + 0x1000UL)) /* the components still to walk */
+#define G_TMP   ((uint8_t *)(scratch_base + 0x2000UL)) /* a link's target; a ResultBuf for a name or a value */
+#define G_SPLICE ((uint8_t *)(scratch_base + 0x3000UL)) /* a target spliced before the rest */
 #define G_MAX   0x0F00U                     /* a path's longest, in this walk */
 
 /* What GS/OS calls a file (GSOS.md "Symlinks") */

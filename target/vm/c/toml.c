@@ -29,7 +29,7 @@
  *   OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
  *   WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
- * Nothing here allocates or runs bytecode. Bank 7 (TOML_BASE, the regex
+ * Nothing here allocates or runs bytecode. The scratch bank (TOML_BASE, the regex
  * engine's too) holds this context, a copy of the document with toml11's
  * newline appended, and an arena of nodes after it. Positions are 16-bit
  * offsets into the copy. An error is tm_fail, the caller's.

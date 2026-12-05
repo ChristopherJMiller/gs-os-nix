@@ -10,6 +10,7 @@ strings.c
 derivation.c
 gc.c
 card.c
+memory.c
 sha256.c
 float.c
 numbers.c

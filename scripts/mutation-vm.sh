@@ -1130,6 +1130,18 @@ mutate "the collector forgets the position column" gc.c \
 mutate "unsafeGetAttrPos forces the set before the name" prims.c \
        '/^static void prim_unsafegetattrpos(void)$/,/^}$/ s/^    force_slot(2);                              \/\* the name first, as Nix \*\/$/    force_slot(1); force_slot(2);/'
 
+# The regions (memory.c, plan 2): every bank is the Memory Manager's grant,
+# and each tag is its own region's. a2min grants the nursery bank 2, so a tag
+# left at bank 1 writes where the VM asked for nothing.
+mutate "regions: the nursery's tag is bank 1's" memory.c \
+       's/^    young_hi  = (uint16_t)(0x8000U | BYTE_OF(nursery_base, 2));$/    young_hi  = 0x8001U;/'
+mutate "regions: the windows laid down in the stage" memory.c \
+       's/^    window_hi = (uint16_t)(0x8000U | BYTE_OF(window_base, 2));$/    window_hi = (uint16_t)(0x8000U | BYTE_OF(stage_base, 2));/'
+mutate "regions: the collector stages into the nursery" memory.c \
+       's/^    stage_hi  = (uint16_t)(0x8000U | BYTE_OF(stage_base, 2));$/    stage_hi  = young_hi;/'
+mutate "regions: the remembered set over the window ring" memory.c \
+       's/^    rset_at   = (void \*)(YOUNG_TAG | RSET_BASE);$/    rset_at   = (void *)(YOUNG_TAG | window_base);/'
+
 # The printer (print.c, COMPILER.md "Stage 4"): A2MIN_PRINT=1 holds what the VM
 # prints to what a2min prints, in every mode; eval-okay-print-rules shows each
 # rule in its answer.

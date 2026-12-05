@@ -20,7 +20,7 @@ _Noreturn void rx_fail(uint8_t why)
 /* Nix forces the pattern -- a string without context -- and compiles it
  * before it forces the string, so an invalid pattern is the error even when
  * the string throws. Forcing the string can run a match of its own, which
- * reuses bank 7, so the pattern is compiled again after: the view of the
+ * reuses the scratch bank, so the pattern is compiled again after: the view of the
  * string, which is a STRING (forceString: a path is E_TYPE). */
 static obj_t *rx_args(void)
 {

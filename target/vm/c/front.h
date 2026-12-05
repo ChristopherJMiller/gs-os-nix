@@ -35,7 +35,7 @@ enum node {
 
 /* A tree element: a token (a = its start, b = its length) or a node (a =
  * its first child in the store, b = how many). Six bytes. The finished
- * children are in bank 15. */
+ * children are in FRONT_OUT's bank. */
 struct el { uint8_t kind, pad; uint16_t a, b; };
 #define CST_STORE ((struct el *)FRONT_OUT)
 
@@ -43,16 +43,16 @@ struct el { uint8_t kind, pad; uint16_t a, b; };
  * its last component is __curPos's file -- or just its name: a2min writes it
  * at the top of the source bank, NUL-terminated (a source is at most $FF00
  * bytes, the imports' after it). */
-#define SRC_NAME  0x000DFF00UL
+#define SRC_NAME  (src_base + 0xFF00UL)
 
 /* The directory the fixtures' paths and positions name (front.rs FIXTURE_PWD) */
 #define FIXTURE_PWD "/pwd/lang"
 
-/* The compiler's own bank (bank 12; no code lands there either): scratch for
+/* The compiler's own bank (fscratch_base, the Memory Manager's): scratch for
  * a string or a path being built, a canonical path, and the import chain. */
-#define FRONT_SCRATCH 0x000C0000UL
-#define FRONT_CANON   0x000C8000UL
-#define FRONT_CHAIN   0x000CC000UL
+#define FRONT_SCRATCH fscratch_base
+#define FRONT_CANON   (fscratch_base + 0x8000UL)
+#define FRONT_CHAIN   (fscratch_base + 0xC000UL)
 
 /* gsos.c: an import's file at compile time; 0 for the primop */
 int gsos_import(const uint8_t *p, uint16_t n, uint8_t *dst, uint16_t max, uint16_t *len);
@@ -126,9 +126,9 @@ uint16_t compile_source(uint16_t n);
  * SRC_BASE), beside the compiler's and the printer's registers */
 #define REPL_LEN (*(uint16_t *)(FRONT_CSTATE + 0xF0UL))
 
-/* The compiler's registers: the top of bank 12, above the import chain,
+/* The compiler's registers: the top of its scratch bank, above the import chain,
  * so they cost bank 0 nothing */
-#define FRONT_CSTATE  0x000CFF00UL
+#define FRONT_CSTATE  (fscratch_base + 0xFF00UL)
 #define FRONT_CHAIN_MAX 0x3EFEU                 /* the chain's bytes, below FRONT_CSTATE */
 
 /* The stage FRONT_MODE_ADDR names (vm_entry's one test of it: the dispatch

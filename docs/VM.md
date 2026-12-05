@@ -12,9 +12,10 @@ was removed at parity: commit 05ce616 is the last with both, and `promote.s` and
 The 65816 has 16 MB; the IIgs under GS/OS gives a program a few banks of it.
 The VM is compiled with ORCA/C's **small memory model** (the default): code and
 global scalars share one static segment, addressed absolutely through the data
-bank register, which `omf2bin`'s stub leaves at bank 0. Everything else is placed
-by bank and reached through 32-bit pointers, which ORCA/C dereferences with
-`[dp],Y` regardless of model.
+bank register, which `omf2bin`'s stub leaves at bank 0. Everything else the VM
+asks the Memory Manager for at start (plan 2), a whole bank a region, and
+reaches through 32-bit pointers, which ORCA/C dereferences with `[dp],Y`
+regardless of model.
 
 ```
 bank 0
@@ -34,27 +35,43 @@ bank 0
                                          at STACK_MIN ($7400)
   $C000  never used: slot I/O, the card at $C0nX, then language-card RAM/ROM
 
-bank 1  NURSERY   $010000-$01FFFF   64 KB, bump-allocated
-bank 2  STAGE     $020000-$02FFFF   the collector's to-space
-bank 3  the .nbc image               $030000, up to 64 KB (a2min --run-nbc puts it there)
-bank 4+ further code segments        ORCA/C `segment "prims";` etc., placed by omf2bin,
-                                     which skips banks 5 and 7 as the banks fill: `core`
-                                     (run.c) in bank 4, `prims` in 6, `float`, `json`,
-                                     `regex` in 8, `toml`, `hashes`, `gsos` in 9
-bank 5  WINDOWS   $050000-$05EFFF   the 60 KB copy ring: views of mature objects
-        RSET      $05F000-$05F9FF   the remembered set: 256 × (object, offset, scratch)
-bank 7  SCRATCH   $070000-$07FFFF   a primop's while it runs no bytecode: the regex
-                                     engine's NFA, captures, matches and stack
-                                     (REGEX.md), fromTOML's document and tree
-                                     (TOML.md), listToAttrs' positions (HEAP.md),
-                                     the file builtins' paths (GSOS.md)
-bank 13 SOURCE    $0D0000-$0DFFFF   the on-target compiler's input text (COMPILER.md)
-bank 14 FRONT     $0E0000-$0EFFFF   its working memory: the lexer's contexts, the
-                                     parser's token rings, open parents and children
-bank 15 FRONT_OUT $0F0000-$0FFFFF   the syntax tree's finished children (a2min --lex:
-                                     its token records)
-                                     (omf2bin places code only below bank 13)
+bank 4+ further code segments        ORCA/C `segment "prims";` etc., placed by omf2bin:
+                                     `core` (run.c) in bank 4, `prims` in 6, `float`,
+                                     `json`, `regex` in 8, `toml`, `hashes`, `gsos` in 9
+
+the regions: a bank each, granted by the Memory Manager (memory.c regions_init),
+their bases in the harness block's +$70 in this order
+  NURSERY     64 KB, bump-allocated
+  STAGE       the collector's to-space
+  IMAGE       the .nbc image, up to 64 KB (a2min --run-nbc puts it there at the VM's
+              WDM $A2), then the constants above it
+  WINDOWS     +$0000-$EFFF  the 60 KB copy ring: views of mature objects
+              +$F000-$F9FF  RSET, the remembered set: 256 × (object, offset, scratch)
+  SCRATCH     a primop's while it runs no bytecode: the regex engine's NFA, captures,
+              matches and stack (REGEX.md), fromTOML's document and tree (TOML.md),
+              listToAttrs' positions (HEAP.md), the file builtins' paths (GSOS.md),
+              the compiler's code blocks, the printer's table of what it printed
+  SOURCE      the on-target compiler's input text (COMPILER.md); its name at +$FF00
+  FRONT       its working memory: the lexer's contexts, the parser's token rings,
+              open parents and children
+  FRONT_OUT   the syntax tree's finished children (a2min --lex: its token records)
+  FSCRATCH    the compiler's scratch: a string or path being built, a canonical path
+              (+$8000), the import chain (+$C000), its registers (+$FF00)
 ```
+
+**The regions** are nine banks of 64 KB, each asked of the Memory Manager as
+one block that may not cross a bank -- so bank-aligned -- locked and fixed
+(`regions_init`, before anything else runs). The VM assumes no bank: a2min's
+first fit puts them in `$02 $03 $05 $07 $0C-$10` around the code, and
+`A2MIN_MM_TOP=1` in `$77-$7F` (`just a2min-gs regions-top`), with the same
+answers. A machine without nine free banks gets a message and GS/OS's Quit:
+`a2nix: the VM needs 9 banks of 64 KB, and the Memory Manager refused the
+4th (error $0201)` (`nomem`). Nothing is cleared -- GS/OS clears nothing it
+grants, and a2min fills each grant with `$A5` to hold the VM to that. The
+lowering's arena (lower.c) is the nursery's bank and then the stage's,
+which are idle while a file is lowered; it starts the second bank afresh
+rather than running off the first, since the two need not be neighbours
+(`arena`).
 
 **The harness block** (`hb`, main.c; vm.h `struct harness`) is what a2min and
 the VM say to each other: 256 bytes of the VM's own globals, at the offsets
@@ -67,7 +84,7 @@ one copy, or it refuses the program):
   +$30  the flags, a byte each          GC_STRESS, VERB_MASK, RSET_LIMIT, RESERVE_STRESS, GSOS,
                                         MATURE_STRESS, FRONT_MODE, PRINT; SRC_LEN (u16) at +$38
   +$40  STATS                           the phase counters, live (9 × u32)
-  +$70  the regions' bases              up to 16 × u32 (plan 2)
+  +$70  the regions' bases              9 × u32, memory.c's (room for 16)
   +$B0  the C stack's block             low and high (u16 each; plan 2)
   +$E0  "A2NIXHB1"
 ```
@@ -106,12 +123,14 @@ far as `$C0CF` and read the card's registers as instructions.
 
 Two consequences, both recorded in HEAP.md:
 
-- **A young pointer is `$8001xxxx`.** Bit 31 still means "in the nursery"; byte 2
-  is the bank. The hardware ignores bit 31 when dereferencing (`[dp],Y` reads three
+- **A young pointer is `$80bbxxxx`**, `bb` the nursery's bank. Bit 31 still means
+  "in RAM"; its high word is `young_hi` (memory.c), as a window's is `window_hi`,
+  so `IS_YOUNG` and `IS_WINDOW` compare with a global where they compared with a
+  constant. The hardware ignores bit 31 when dereferencing (`[dp],Y` reads three
   bytes), so a young pointer is a valid C pointer as it is; a mature pointer (bit
   31 clear) is a card address and must go through a copy window. Objects never
   straddle the bank end (the allocator refuses), so 32-bit pointer arithmetic
-  inside an object never leaves bank 1.
+  inside an object never leaves the nursery's bank.
 - **The nursery is four times larger** than the assembly VM's 16 KB — the two
   corpus tests that exhausted it (`eval-okay-tail-call-1`, the long-string one) get
   another chance without any change to the collector.
@@ -315,6 +334,33 @@ had needed when every insertion scanned every name -- so
 `eval-okay-listtoattrs-long-names` (100 promoted names of ~700 bytes: 70 KB
 of views in one instruction) now needs it, and catches its removal.
 
+**The regions from the Memory Manager (plan 2, 2026-12-05): -1.0%.** The
+banks became globals, and each tag test `LDA abs` where it was `LDA #`, two
+cycles more. As first written that was +1.45% (`just bench`, 211,829,464
+against 208,792,140), three times the plan's 0.5% allowance, and a2min's
+function profile over the six said where: not the tests but the pointers
+built from a base -- `YOUNG_TAG | window_base | k` in `deref`, `obj_tag`,
+`deref_or_hdr` and `mature_view`, `STAGE_AT` and `YOUNG_PTR` in `evac`,
+`scan_one` and `translate_one` -- each a 32-bit OR that ORCA/C takes through
+the stack. Built by halves instead (vm.h `PTR_SET`: the offset, then
+`window_hi`, `stage_hi` or `young_hi`), and the remembered set's address
+computed once (`rset_at`), they cost less than the constants' ORs had:
+
+| Benchmark | Before | After | Change |
+|---|---|---|---|
+| `foldl-strict` | 33,909,226 | 33,269,425 | -1.89% |
+| `strings` | 49,784,695 | 49,106,993 | -1.36% |
+| `recursion` | 45,709,690 | 45,280,698 | -0.94% |
+| `tail-calls` | 48,220,461 | 47,915,087 | -0.63% |
+| `attrs` | 22,390,076 | 22,352,913 | -0.17% |
+| `derivations` | 8,777,992 | 8,764,751 | -0.15% |
+| all six | 208,792,140 | 206,689,867 | -1.01% |
+
+The views' paths gain most (`foldl-strict` reads a promoted list), the
+allocator a little (`alloc` builds its pointer as `ALLOC` does); what stays
+is two cycles a tag test and a cycle or two at `call_enter`'s
+`image_base + offset`, which was left alone.
+
 ## Representation
 
 `vm.h` declares the heap objects of HEAP.md as C structs with explicit
@@ -339,7 +385,7 @@ local of type `obj_t *` **must not be held across a call that can collect**;
 A promoted object lives on the card and is reached in three ways (HEAP.md "The VM
 and the two spaces" has the rules; this is where they land in the C):
 
-- **Reading:** `deref()` copies it into the window ring in bank 5 and returns the
+- **Reading:** `deref()` copies it into the window ring (its own bank) and returns the
   copy — a *view*. Views are for reading; the code keeps the pointer it
   dereferenced for anything it stores (`force_pop_view` hands out both). A view
   lasts exactly one bytecode instruction: the ring is turned over at boundaries
@@ -396,7 +442,7 @@ target/vm/c/
   strings.c   string primops, coercion, interpolation, string context -- bank 6
   derivation.c  derivationStrict, the ATerm, fixed outputs, and the
               derivation rule of equality (DERIVATION.md) -- bank 6
-  gc.c        the Cheney collector into bank 2, then promotion to the card
+  gc.c        the Cheney collector into the stage, then promotion to the card
               (copy-back into the nursery when no card is present)
   card.c      the driver: ALU64, RESERVE, DATA, LOOKUP, the SHA-256 verbs
   sha256.c    SHA-256 and the store-path fold on the CPU, for no card -- bank 6
@@ -408,21 +454,21 @@ target/vm/c/
               builtins.fromJSON (nlohmann's lexer and parser) and
               builtins.toXML (Nix's XMLWriter) -- segment "json"
   regex.c     libstdc++'s std::regex, ported: its scanner, compiler, NFA and
-              depth-first executor, on bank 7; no VM in it (REGEX.md) --
+              depth-first executor, on the scratch bank; no VM in it (REGEX.md) --
               segment "regex"
   match.c     builtins.match and builtins.split on it -- segment "regex"
-  toml.c      toml11's TOML 1.0 parser, ported, on bank 7; no VM in it
+  toml.c      toml11's TOML 1.0 parser, ported, on the scratch bank; no VM in it
               (TOML.md) -- segment "toml", in bank 9
   hashes.c    hashString's md5, sha1 and sha512 on the CPU, their tables
               string literals -- segment "hashes", in bank 9 after toml
   gsos.c      pathExists, readFile, readFileType, readDir, hashFile, getEnv
-              through GS/OS's stack entry, Nix's symlink walk on bank 7
+              through GS/OS's stack entry, Nix's symlink walk on the scratch bank
               (GSOS.md) -- segment "gsos", in bank 9 after hashes
 ```
 
 `core` is in bank 4, `prims` fills bank 6, `float`, `json` and `regex` are in
-bank 8, and `toml`, `hashes` and `gsos` in bank 9: omf2bin skips bank 5, the
-window ring, and bank 7, the scratch bank.
+bank 8, and `toml`, `hashes` and `gsos` in bank 9 (omf2bin still skips banks 5
+and 7, where the window ring and the scratch bank were before plan 2).
 
 `target/vm/c/SOURCES` is the one list of sources, in link order: the flake's
 `mkOrcaBinary`, `just cvm` and every script that builds the VM read it. Each
@@ -492,7 +538,7 @@ code for no measurable speed, so it stayed a function.
 The assembly VM's tests became the C VM's tests, unchanged:
 
 - `a2min --run-nbc <cvm.bin> <fixture.nbc>` (and `--run-nbc-gc-stress`) loads
-  the image into bank 3 and, on an error, prints the DIAG block `main.c` writes
+  the image into the image region at the VM's `WDM $A2` and, on an error, prints the DIAG block `main.c` writes
   (pc, the stack depths, `nfree`) and the top of the value stack.
 - `scripts/scoreboard.py` runs the corpus and the fixtures;
   `tests/corpus/expected-pass.txt` is the ratchet. While the C VM climbed it had
@@ -527,7 +573,7 @@ on the card within one instruction of its creation:
 
 Slice 4 cost 4,276 bytes of code (38,478 → 42,754: 30,066 in bank 0, 12,688
 of primops in bank 4) — the barrier, the translation pass, the three new
-verbs and the window ring bookkeeping (the ring itself is bank 5). Bank 0 now
+verbs and the window ring bookkeeping (the ring itself is a region). Bank 0 now
 ends at $9572, so about 10 KB of it are left before the next thing has to become
 its own segment.
 

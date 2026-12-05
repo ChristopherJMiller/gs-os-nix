@@ -72,14 +72,14 @@ struct rs_entry { obj_t *obj; uint16_t off; obj_t *val; };
 #ifdef __ORCAC__
 _Static_assert(sizeof(struct rs_entry) == 10, "RSET_N entries of 10 bytes (vm.h)");
 #endif
-#define RSET ((struct rs_entry *)(YOUNG_TAG | RSET_BASE))
+#define RSET ((struct rs_entry *)rset_at)
 uint16_t rs_n;
 
 void remember(obj_t *c, uint16_t off)
 {
     struct rs_entry *e;
     /* The caller collects when the set is full; one that forgot would write
-     * past the set into bank 5's tail and lose a root in silence -- so loud. */
+     * past the set into the windows' bank's tail and lose a root in silence -- so loud. */
     if (rs_full()) badnbc();
     e = &RSET[rs_n++];
     e->obj = c;
@@ -168,12 +168,13 @@ static obj_t *evac(obj_t *p)
     if (p->tag == T_FORWARDED) return IND_TARGET(p);
     size = obj_size(p);
     at = gfree;
-    dst = STAGE_AT(at);
+    PTR_SET(dst, at, stage_hi);
     memcpy(dst, p, size);
     gfree += size;
     p->tag = T_FORWARDED;
-    IND_TARGET(p) = YOUNG_PTR(at);
-    return YOUNG_PTR(at);
+    PTR_SET(dst, at, young_hi);                 /* where it will be */
+    IND_TARGET(p) = dst;
+    return dst;
 }
 
 /* The to-space object at gscan: evacuate every pointer field, then advance by
@@ -181,9 +182,11 @@ static obj_t *evac(obj_t *p)
  * step differently from the copy that laid the object down. */
 static void scan_one(void)
 {
-    obj_t *o = STAGE_AT(gscan);
-    uint16_t n = AUX16(o), i, size = obj_size(o);
-    obj_t **f;
+    obj_t *o, **f;
+    uint16_t n, i, size;
+    PTR_SET(o, gscan, stage_hi);
+    n = AUX16(o);
+    size = obj_size(o);
     switch (o->tag) {
     case T_LIST:
         f = ELEMS(o);
@@ -226,9 +229,11 @@ static obj_t *translate(obj_t *p)
  * return its size. */
 static uint16_t translate_one(uint16_t off)
 {
-    obj_t *o = STAGE_AT(off);
-    uint16_t n = AUX16(o), i, size = obj_size(o);
-    obj_t **f;
+    obj_t *o, **f;
+    uint16_t n, i, size;
+    PTR_SET(o, off, stage_hi);
+    n = AUX16(o);
+    size = obj_size(o);
     switch (o->tag) {
     case T_LIST:
         f = ELEMS(o);

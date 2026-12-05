@@ -73,7 +73,7 @@ key (`a.b = 1` makes `a`), or inline (`{ }`). That decides what may follow:
 
 ## The port
 
-The document is copied into **bank 7** (the regex engine's bank, VM.md: a
+The document is copied into **the scratch bank** (the regex engine's bank, VM.md: a
 primop's own until it returns) with toml11's newline appended. The tree goes
 into an arena after it. A table or an array is a list of items, and each
 key and each string is decoded into the arena. Positions are 16-bit offsets.
@@ -85,17 +85,17 @@ nest tables deeper, is capped at 48 levels when the value is built.
 sizes the whole value exactly: a set is 4 + 12n bytes, a list 4 + 4n, a
 string `round4(n) + 8`, an integer or a float 12, and the names are strings
 too. One `nursery_reserve` then covers it all, which no collection can
-disturb because the tree is in bank 7. The second walk allocates top-down,
+disturb because the tree is in the scratch bank. The second walk allocates top-down,
 filling each set and list directly, with no value stack. The code is
 segment `toml`, which landed in bank 8 (bank 6 is full, and `omf2bin` skips
-bank 7).
+the scratch bank).
 
 ## How it was checked
 
 - **Natively, against toml11 itself.** A C++ harness runs toml11 4.4.0 exactly
   as `prim_fromTOML` calls it and prints a canonical form: keys sorted,
   floats as their bits, strings in hex. `toml.c` runs natively too, with
-  `TM_HOST` and a 64 KB buffer for bank 7. All 709 TOML 1.0 documents of
+  `TM_HOST` and a 64 KB buffer for the scratch bank. All 709 TOML 1.0 documents of
   the toml-test suite agree (toml11 refuses none of the invalid ones; of
   the valid ones it refuses those with dates and times, as Nix does, and
   those with a NUL), and so do 100,000 random ones: suite documents

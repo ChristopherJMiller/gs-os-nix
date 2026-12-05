@@ -20,11 +20,11 @@
  *   GPL-3.0-or-later, with the GCC Runtime Library Exception, version 3.1.
  *
  * Nothing here allocates or runs bytecode. The NFA, the captures, split's
- * matches and the executor's stack live in bank 7 (REGEX_BASE); positions
+ * matches and the executor's stack live in the scratch bank (REGEX_BASE); positions
  * are 16-bit offsets into the subject; the pattern and the subject are views
  * the caller holds. An error is rx_fail, the caller's, which does not return.
  *
- * Bank 7, from the bottom: this context; the parser's open groups; the
+ * The scratch bank, from the bottom: this context; the parser's open groups; the
  * states, 8 bytes each, growing up; after compiling, the executor's
  * captures and then the records, one per match; and from the top down, the
  * brackets' 32-byte bitmaps and below them the executor's (or a clone's)

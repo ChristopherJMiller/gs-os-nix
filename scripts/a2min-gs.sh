@@ -64,7 +64,40 @@ case_mm-fault() {
     [ $rc -eq 3 ] && grep -q 'which no one owns' "$WORK/lines" || { show $rc; return 1; }
 }
 
-ALL=(page3 mm mm-fault)
+# The VM's regions from the Memory Manager (Task 3): a fixture that collects,
+# promotes to the card and views mature objects, every write to memory the VM
+# was given; then with the Memory Manager granting from the top down, so the
+# regions land in other banks ($7x); then a machine too small for them.
+case_regions() { fixture eval-okay-mature-collection; }
+case_regions-top() {
+    fixture eval-okay-mature-collection A2MIN_MM_TOP=1 || return 1
+    grep -qE '^  regions: \$7[0-9A-F]' "$WORK/out" || { grep regions "$WORK/out"; return 1; }
+}
+case_nomem() {
+    "$NBC" tests/fixtures/eval-okay-int-compare.nix -o "$WORK/nomem.nbc" || return 1
+    A2MIN_RAM_BANKS=4 "$A2MIN" --run-nbc "$VM" "$WORK/nomem.nbc" > "$WORK/out" 2>&1
+    local rc=$?
+    tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
+    [ $rc -eq 1 ] && grep -qE '^a2nix: the VM needs 9 banks of 64 KB, and the Memory Manager refused the [1-9](st|nd|rd|th) \(error \$0201\)$' "$WORK/lines" ||
+        { show $rc; return 1; }
+}
+
+# The compiler's arena is the nursery's bank, then the stage's, which the
+# Memory Manager need not put side by side: a source whose second string
+# needs more than the first bank has left (unescape reserves twice a
+# string's length) starts the second bank.
+case_arena() {
+    local a b
+    a=$(head -c 22000 /dev/zero | tr '\0' a)
+    b=$(head -c 22000 /dev/zero | tr '\0' b)
+    printf 'builtins.stringLength "%s" + builtins.stringLength "%s"\n' "$a" "$b" > "$WORK/arena.nix"
+    "$A2MIN" --run-nix "$VM" "$WORK/arena.nix" > "$WORK/out" 2>&1
+    local rc=$?
+    tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
+    [ $rc -eq 0 ] && grep -qx 'result: 44000' "$WORK/lines" || { show $rc; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do

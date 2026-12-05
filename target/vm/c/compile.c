@@ -5,7 +5,7 @@
  * order -- a chunk is numbered when it is claimed -- and every refusal there
  * is E_UNSUP here.
  *
- * The chunks' code is in bank 7, in 32-byte blocks (GS/OS's path work there
+ * The chunks' code is in the scratch bank, in 32-byte blocks (GS/OS's path work there
  * is over once the lowering has read every import); the chunk table,
  * constants, scopes and positions in the AST's arena; the registers at the
  * top of bank 12, so that they cost bank 0 nothing.
@@ -29,8 +29,8 @@ segment "compile";
 #define CHUNKS_N  512U              /* twice the corpus's most (252); the VM loads 256 */
 #define SCOPES_N  512U              /* nesting: the C stack ends it sooner */
 #define BLK_DATA  30U               /* a code block: the next block's number, then 30 bytes */
-#define NBLOCKS   2048U             /* 32 bytes each: bank 7 */
-#define BLOCK(b)  ((uint8_t *)(0x00070000UL + (uint16_t)((uint16_t)(b) << 5)))
+#define NBLOCKS   2048U             /* 32 bytes each: the scratch bank */
+#define BLOCK(b)  ((uint8_t *)(scratch_base + (uint16_t)((uint16_t)(b) << 5)))
 #define NEXT(b)   (*(uint16_t *)BLOCK(b))
 #define NO_ARGS   0xFFFFU
 
@@ -65,7 +65,7 @@ struct cstate {
     int16_t cur_file;                   /* an index into files, or -1 */
 };
 #define CS (*(struct cstate *)FRONT_CSTATE)
-_Static_assert(sizeof(struct cstate) <= 0x100, "the compiler's registers fit the top of bank 12");
+_Static_assert(sizeof(struct cstate) <= 0x100, "the compiler's registers fit the top of its scratch bank");
 
 _Noreturn static void refuse(void) { err_exit(E_UNSUP); }
 

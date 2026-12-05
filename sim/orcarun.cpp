@@ -621,6 +621,8 @@ struct OrcaBus {
         std::exit(3);
     }
     bool trap(uint32_t pcaddr);
+    // WDM is a2min's (the VM's regions are ready); nothing ORCA runs uses it
+    void wdm(uint8_t, uint32_t at) { die("WDM", at); }
 };
 
 OrcaBus bus;

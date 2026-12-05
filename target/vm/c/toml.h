@@ -6,9 +6,10 @@
 
 #include <stdint.h>
 
-/* Bank 7, the regex engine's too (VM.md): a primop's own until it returns.
+/* The scratch bank, the regex engine's too (VM.md): a primop's own until it returns.
  * fromTOML runs no bytecode between parsing and building its value. */
-#define TOML_BASE   0x00070000UL
+extern uint32_t scratch_base;   /* memory.c: the scratch bank, from the Memory Manager */
+#define TOML_BASE   scratch_base
 
 #define TM_EINVAL   1   /* not TOML, or a date or time: Nix's "while parsing TOML" */
 #define TM_ESPACE   2   /* the bank is full, or nesting too deep: E_NOMEM */
@@ -18,7 +19,7 @@ _Noreturn void tm_fail(uint8_t why);    /* the caller's; does not return */
  * that Nix accepts (no dates or times). */
 uint16_t tm_parse(const char *s, uint16_t n);
 
-/* The tree, in bank 7. A node is a table, an array, a string, an integer, a
+/* The tree, in the scratch bank. A node is a table, an array, a string, an integer, a
  * float or a boolean; a table's entries and an array's elements are a list. */
 #define TM_TABLE    'T'
 #define TM_ARRAY    'A'

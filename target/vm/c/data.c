@@ -18,9 +18,7 @@ uint16_t nfree, gc_water;
 obj_t *alloc(uint16_t size)
 {
     obj_t *o;
-    if (size > (uint16_t)(NURSERY_END - nfree)) nomem();
-    o = YOUNG_PTR(nfree);
-    nfree += size;
+    ALLOC(o, size);
     return o;
 }
 
@@ -114,7 +112,7 @@ obj_t *attrs_alloc(uint16_t n)
 }
 
 /* --- mature objects: the copy windows ----------------------------------------------- */
-/* A mature object is read by copying it through the bus into bank 5, which is
+/* A mature object is read by copying it through the bus into the windows' bank, which is
  * used as a ring: copies are laid down one after another and dropped wholesale
  * when the ring turns over. The turnover happens at a BYTECODE BOUNDARY and
  * nowhere else, because a boundary is the one moment no view is live (the same
@@ -129,7 +127,6 @@ obj_t *attrs_alloc(uint16_t n)
  * what keeps every accessor written for young objects valid on the copy --
  * including the three columns of a large set. WINDOW_MAX is the price: an
  * object too big to view at all is E_NOMEM. */
-#define WIN_PTR(off) ((obj_t *)(YOUNG_TAG | WINDOW_BASE | (uint32_t)(uint16_t)(off)))
 #define NWIN 64
 /* Two ways per set, LRU within the set (D12's rule for the card's cache holds
  * here too: associativity matters more than policy for pointer chasing). It was
@@ -192,7 +189,7 @@ static obj_t *mature_view(obj_t *p, uint16_t h, obj_t *hd, uint8_t big_ok)
     if ((uint16_t)(win_ring + size) > WINDOW_RING) nomem();
     ++ST_VIEWS;
     ST_VIEW_BYTES += size;
-    w = WIN_PTR(win_ring);
+    PTR_SET(w, win_ring, window_hi);
     /* The header is already here, and the DATA port has already advanced A0
      * past it: stream the rest straight on. Re-setting A0 and reading the
      * whole object again cost 4 address writes and 4 bus reads a copy. */
@@ -223,10 +220,11 @@ void obj_hdr(obj_t *p, obj_t *hd)
 obj_t *deref_or_hdr(obj_t *p, obj_t *hd)
 {
     uint16_t h, k;
+    obj_t *v;
     if (IS_RAM(p)) return p;
     if (p == 0) badnbc();
     h = win_slot(p);
-    if ((k = win_find(p, h)) != WIN_NONE) return WIN_PTR(k);
+    if ((k = win_find(p, h)) != WIN_NONE) { PTR_SET(v, k, window_hi); return v; }
     return mature_view(p, h, hd, 1);
 }
 
@@ -249,10 +247,11 @@ obj_t *deref_or_list_hdr(obj_t *p, obj_t *hd)
 void list_copy(obj_t *dst, uint16_t at, obj_t *src, uint16_t from, uint16_t k)
 {
     uint16_t h, w;
+    obj_t *v;
     if (k == 0) return;
     if (IS_RAM(src)) { memcpy(ELEMS(dst) + at, ELEMS(src) + from, 4 * k); return; }
     h = win_slot(src);
-    if ((w = win_find(src, h)) != WIN_NONE) { memcpy(ELEMS(dst) + at, ELEMS(WIN_PTR(w)) + from, 4 * k); return; }
+    if ((w = win_find(src, h)) != WIN_NONE) { PTR_SET(v, w, window_hi); memcpy(ELEMS(dst) + at, ELEMS(v) + from, 4 * k); return; }
     card_read_at(PBITS(src) + (uint16_t)(4 + 4 * from), ELEMS(dst) + at, 4 * k);   /* from < 16K: fits */
 }
 
@@ -281,7 +280,7 @@ uint8_t obj_tag(obj_t *p)
     obj_t hd, *v;
     if (p == 0) badnbc();
     h = win_slot(p);
-    if ((k = win_find(p, h)) != WIN_NONE) return WIN_PTR(k)->tag;
+    if ((k = win_find(p, h)) != WIN_NONE) { PTR_SET(v, k, window_hi); return v->tag; }
     v = mature_view(p, h, &hd, 1);
     return v ? v->tag : hd.tag;
 }
@@ -305,7 +304,7 @@ obj_t *list_elem(obj_t *l, uint16_t i, uint16_t count)
     obj_t *e, hdr;
     if (IS_RAM(l)) return ELEMS(l)[i];
     h = win_slot(l);
-    if ((k = win_find(l, h)) != WIN_NONE) return ELEMS(WIN_PTR(k))[i];
+    if ((k = win_find(l, h)) != WIN_NONE) { PTR_SET(e, k, window_hi); return ELEMS(e)[i]; }
     if (count < LIST_READ_MIN) return ELEMS(mature_view(l, h, &hdr, 0))[i];
     card_read_at(PBITS(l) + (uint16_t)(4 + 4 * i), &e, 4);   /* i < 16K: the offset fits 16 bits */
     return e;
@@ -317,11 +316,11 @@ obj_t *list_elem(obj_t *l, uint16_t i, uint16_t count)
 obj_t *deref(obj_t *p)
 {
     uint16_t h, k;
-    obj_t hdr;
+    obj_t hdr, *v;
     if (p == 0) badnbc();
     if (IS_RAM(p)) return p;
     h = win_slot(p);
-    if ((k = win_find(p, h)) != WIN_NONE) return WIN_PTR(k);
+    if ((k = win_find(p, h)) != WIN_NONE) { PTR_SET(v, k, window_hi); return v; }
     return mature_view(p, h, &hdr, 0);
 }
 

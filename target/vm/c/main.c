@@ -60,6 +60,7 @@ static void diag_write(void);
  * unset buffer. One run, or M3's loop of them (repl.c), each vm_once. */
 void vm_entry(void)
 {
+    regions_init();
     front_entry();
 }
 
@@ -139,7 +140,7 @@ static uint16_t rd16(const uint8_t *p) { return p[0] | ((uint16_t)p[1] << 8); }
  * "Speed"): immutable and pointer-free, they need no collector -- and in the
  * nursery the first collection promoted them, after which every use of one
  * was a mature view. STATIC_PTR gives them the RAM bit and not the nursery's
- * bank ($8003, not $8001), so deref takes them as they are and the collector
+ * bank (the image's, not the nursery's), so deref takes them as they are and the collector
  * leaves them where they are, as it does the singletons. When the bank is
  * full, the nursery, as before. */
 static uint16_t konst;                          /* the next free offset in the image bank */

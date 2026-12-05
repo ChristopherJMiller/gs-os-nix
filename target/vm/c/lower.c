@@ -17,16 +17,18 @@
 segment "front";
 
 #define ST       CST_STORE
-#define XA_BASE  0x00010000UL
-#define XA_END   0x00030000UL
 #define SCRATCH  ((uint8_t *)FRONT_SCRATCH)         /* a string or a path being built */
 #define CHAIN    ((uint8_t *)FRONT_CHAIN)           /* the files being lowered: [u16 length][path] each */
 #define FIXTURE_HOME "/fake-home"
 
-static uint32_t xa;                                 /* the arena's next free byte */
+/* The arena: the nursery's bank, then the stage's -- idle while a file is
+ * lowered. The Memory Manager need not put them side by side (plan 2), so
+ * nothing in it runs from one into the other: what does not fit the rest of
+ * the nursery's bank starts the stage's. */
+static uint32_t xa, xa_end;                         /* the arena's next free byte; its bank's end */
 static const uint8_t *lsrc;                         /* the file being lowered */
 static uint16_t llen;
-static uint16_t src_top;                            /* bank 13: the end of the sources in use */
+static uint16_t src_top;                            /* the source bank: the end of the sources in use */
 static uint16_t ch_n, ch_cur;                       /* the chain's bytes, the current file's entry */
 
 _Noreturn static void refuse(void) { err_exit(E_UNSUP); }
@@ -39,10 +41,23 @@ static uint16_t cstrlen(const char *s)
     return n;
 }
 
+/* n bytes free at xa: in this bank, or from the start of the next */
+static void xa_room(uint32_t n)
+{
+    if (xa_end - xa >= n) return;
+    if (xa_end == nursery_base + 0x10000UL) {
+        xa = stage_base;
+        xa_end = stage_base + 0x10000UL;
+        if (xa_end - xa >= n) return;
+    }
+    nomem();
+}
+
 static void *xalloc(uint16_t n)
 {
-    uint32_t p = xa;
-    if (XA_END - xa < n) nomem();
+    uint32_t p;
+    xa_room((n + 1) & ~1U);
+    p = xa;
     xa += (n + 1) & ~1U;
     return (void *)p;
 }
@@ -212,11 +227,13 @@ static void pos(const struct el *e, uint16_t *line, uint16_t *col) { pos_of(el_s
 /* unescape(input, multiline) into the arena */
 static struct xs *unescape(const uint8_t *in, uint16_t n, int multiline)
 {
-    struct xs *s = (struct xs *)xalloc(0);          /* the arena's top: grown in place */
-    uint8_t *out = XS_TEXT(s);
+    struct xs *s;
+    uint8_t *out;
     uint16_t i = 0, o = 0;
     uint8_t c;
-    if (XA_END - xa < (uint32_t)n * 2U + 4) nomem();    /* '' + c can double a byte */
+    xa_room((uint32_t)n * 2U + 4);                  /* '' + c can double a byte */
+    s = (struct xs *)xalloc(0);                     /* the arena's top: grown in place */
+    out = XS_TEXT(s);
     while (i < n) {
         c = in[i++];
         if (c == '"' && !multiline) break;
@@ -1111,7 +1128,8 @@ static struct xn *lx_expr(const struct el *e)
 struct xn *lower_file(const uint8_t *text, uint16_t n)
 {
     const struct el *e;
-    xa = XA_BASE;
+    xa = nursery_base;
+    xa_end = nursery_base + 0x10000UL;
     lsrc = text;
     llen = n;
     p_off = 0;

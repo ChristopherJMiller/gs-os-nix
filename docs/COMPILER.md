@@ -41,7 +41,7 @@ accessors over it is mechanical, and each half has a diff of its own.
 ## Where it runs
 
 In the VM's binary, before `load()`: the source text goes in, an image comes
-out in the image bank (bank 3), and the VM runs it as it runs `nbc`'s today.
+out in the image bank, and the VM runs it as it runs `nbc`'s today.
 A2min gives each stage a mode: `--lex` and `--ast` dump a stage's output for
 the differential scripts, `--compile` writes the image back to a host file,
 and `--run-nix` compiles a `.nix` on the target and runs it, the result
@@ -192,7 +192,7 @@ that cannot be read refused, a directory import without its
 
 **Done** (2026-10-28): `lower.c`, ~33 KB of code in bank 9, the AST in an
 arena in banks 1 and 2 (the nursery and the stage, which nothing uses
-before the image runs), the compiler's scratch and import chain in bank 12
+before the image runs), the compiler's scratch and import chain in its own scratch bank
 (code now stops below it). All 721 files give nbc's AST on the first run
 that had imports -- 695 before them, the other 26 all importing -- and
 60,000 mutants and generated programs over three seeds, of which nbc lowers
@@ -240,12 +240,12 @@ the same image, byte for byte. What has to carry over exactly:
   from the compiled file's directory (`strip_prefix`, a component at a
   time) or its name alone.
 
-Memory: the chunks' code in bank 7 in 32-byte blocks, a block's number and
+Memory: the chunks' code in the scratch bank in 32-byte blocks, a block's number and
 30 bytes (GS/OS's path work there is over once the lowering has read every
 import); the chunk table, 512 entries of 32 bytes, so that an index is a
 shift, the constants, scopes, maps and positions in the AST's arena; the
-compiler's registers in the top 256 bytes of bank 12, above the import
-chain, so they cost bank 0 nothing. The image is written into bank 3,
+compiler's registers in the top 256 bytes of its scratch bank, above the import
+chain, so they cost bank 0 nothing. The image is written into the image bank,
 where the VM loads one; `a2min --compile <vm> <in.nix> <out.nbc>` writes
 it to a host file.
 
@@ -293,7 +293,7 @@ steps, each with a gate of its own, so that the host leaves the loop a piece
 at a time:
 
 **4a. Compile and run in one run** (`a2min --run-nix`, `FRONT_RUN`). The
-front end compiles the source into bank 3 and `vm_entry` goes on to load
+front end compiles the source into the image bank and `vm_entry` goes on to load
 and run the image as it would nbc's: everything the compiler used is the
 VM's again -- banks 1 and 2 (the arena) are an empty nursery and stage, bank
 7 (the code) a primop's scratch, banks 12 to 15 the compiler's alone. The
@@ -325,8 +325,8 @@ kind; an error `error: E_NAME`, and its message where a2min prints one. It
 reads every object where it lives -- in place, or across the bus with
 `card_read_at`, so it takes no view and the window ring never turns -- and
 runs no bytecode, so nothing moves under it. It is iterative, its open lists
-and sets a stack in bank 12, so nesting costs no C stack; the set of what it
-has printed is a table in bank 7. Its text goes out through GS/OS
+and sets a stack in the compiler's scratch bank, so nesting costs no C stack; the set of what it
+has printed is a table in the scratch bank. Its text goes out through GS/OS
 (`GetStdRefNum`, `Write`) to standard output, which a2min's GS/OS now has: a
 console, there with no volume mounted too. The gate: with `A2MIN_PRINT=1`
 the VM prints and a2min compares what it printed with its own printer's

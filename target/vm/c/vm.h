@@ -1,6 +1,7 @@
 /* vm.h -- the Nix bytecode VM in C (docs/VM.md). Compiled by ORCA/C, small
- * memory model: code and these globals share bank 0; the nursery is bank 1,
- * the collector's staging bank 2, the .nbc image bank 3.
+ * memory model: code and these globals share bank 0; the nursery, the
+ * collector's stage and the .nbc image are banks the Memory Manager grants
+ * (memory.c).
  *
  * Object layouts are HEAP.md's; the bytecode is BYTECODE.md's; it was
  * translated routine for routine from the assembly VM (git: commit 05ce616).
@@ -142,21 +143,40 @@ _Static_assert(STACK_MIN - STACK_FLOOR == 0x0400U, "1 KB over the deepest path b
                                        f_strtod's frame alone is 1,068 bytes, g_digits' 1,038 */
 #define TOML_STACK       2600U      /* tm_parse: 32 nested arrays or tables, then f_strtod */
 
+/* The regions (VM.md "Memory map"): each a whole bank, bank-aligned, which the
+ * Memory Manager grants at start (memory.c regions_init) -- the VM assumes no
+ * bank. Their bases are globals, in HB_REGION's order; the tags of young and
+ * window pointers ($80bbxxxx, bb the region's bank) are globals too. */
+#define REGIONS_N        9
+extern uint16_t vm_uid;             /* memory.c: MMStartUp's */
+extern uint32_t nursery_base, stage_base, image_base, window_base, scratch_base,
+                src_base, front_base, front_out_base, fscratch_base;
+extern uint16_t young_hi, window_hi, stage_hi;   /* $8000 | the nursery's bank, the windows', the stage's */
+extern void *rset_at;               /* the remembered set: YOUNG_TAG | RSET_BASE */
+/* A pointer built by halves -- its offset, then its high word (one of the
+ * above): ORCA/C takes a 32-bit OR or add of a global through the stack, and
+ * these are on the collector's and the window ring's paths (VM.md "Speed").
+ * p a variable. */
+#define PTR_SET(p, off, hi) do { ((uint16_t *)&(p))[0] = (uint16_t)(off); \
+                                 ((uint16_t *)&(p))[1] = (hi); } while (0)
+void regions_init(void);            /* memory.c: each region, or a message and Quit */
+void say(const char *s);            /* memory.c: a message to standard output */
+_Noreturn void vm_quit(void);       /* memory.c: GS/OS's Quit */
+uint16_t gsos_call(uint16_t num, void *pb);   /* gsos.c */
+
 #define YOUNG_TAG        0x80000000UL
-#define NURSERY_BANK     0x01
-#define NURSERY_BASE     0x00010000UL
+#define NURSERY_BASE     nursery_base
 #define NURSERY_END      0xFFF0U    /* offsets below this are the nursery */
-#define STAGE_BASE       0x00020000UL
-#define IMAGE_BASE       0x00030000UL
-/* The on-target compiler's banks (COMPILER.md): no code lands in them --
- * omf2bin places code only below bank 12, and bank-gate checks. Bank 12 is
- * its scratch (front.h FRONT_SCRATCH) */
-#define SRC_BASE         0x000D0000UL   /* the source text */
-#define FRONT_BASE       0x000E0000UL   /* the front end's working memory: the lexer's contexts */
-#define FRONT_OUT        0x000F0000UL   /* --lex's token records */
+#define STAGE_BASE       stage_base
+#define IMAGE_BASE       image_base
+/* The on-target compiler's banks (COMPILER.md); fscratch_base is its scratch
+ * (front.h FRONT_SCRATCH) */
+#define SRC_BASE         src_base       /* the source text */
+#define FRONT_BASE       front_base     /* the front end's working memory: the lexer's contexts */
+#define FRONT_OUT        front_out_base /* --lex's token records */
 #define IMAGE_MAX        0xFFF0UL   /* the image must fit below APPLY_CODE */
 #define APPLY_CODE_OFF   0xFFF0U    /* main.c copies apply_code[] there at start */
-#define WINDOW_BASE      0x00050000UL   /* bank 5: copies of mature objects (data.c) */
+#define WINDOW_BASE      window_base    /* copies of mature objects (data.c) */
 #define WINDOW_RING      0xF000U    /* the ring of copies of mature objects */
 #define WINDOW_MAX       0x5000U    /* the largest object that can be viewed at all */
 #define WINDOW_FLOOR     0x4000U    /* turn the ring over at a bytecode boundary past this,
@@ -166,13 +186,14 @@ _Static_assert(STACK_MIN - STACK_FLOOR == 0x0400U, "1 KB over the deepest path b
                                        at once, so the ring NEVER wraps mid-instruction
                                        and no live view is ever overwritten (data.c) */
 
-/* The remembered set (gc.c): the 4 KB of bank 5 above the window ring. An
+/* The remembered set (gc.c): the 4 KB of the windows' bank above the ring. An
  * entry is 10 bytes, so 256 of them take 2.5 KB. */
-#define RSET_BASE        0x0005F000UL
+#define RSET_OFF         0xF000UL
+#define RSET_BASE        (window_base + RSET_OFF)
 #define RSET_N           256
 
-_Static_assert(WINDOW_BASE + WINDOW_RING == RSET_BASE, "the remembered set is just above the window ring");
-_Static_assert(RSET_BASE + 10UL * RSET_N <= 0x00060000UL, "the remembered set fits in bank 5");
+_Static_assert(WINDOW_RING == RSET_OFF, "the remembered set is just above the window ring");
+_Static_assert(RSET_OFF + 10UL * RSET_N <= 0x10000UL, "the remembered set fits the windows' bank");
 _Static_assert(WINDOW_RING - WINDOW_FLOOR >= 2UL * WINDOW_MAX, "two views of the largest objects fit an instruction");
 _Static_assert(IMAGE_MAX <= APPLY_CODE_OFF, "the .nbc image ends below the apply code");
 #ifdef __ORCAC__
@@ -220,12 +241,11 @@ _Static_assert(sizeof(obj_t) == 4, "a header is four bytes (HEAP.md)");
 /* A null pointer, x a variable: its halves ORed -- ORCA/C's == 0 on a pointer
  * was ~13 instructions (VM.md "Speed") */
 #define IS_NULL(x)    ((LO16(x) | HI16(x)) == 0)
-#define IS_YOUNG(p)  (HI16(p) == 0x8001U)   /* in the nursery */
-#define IS_STATIC(p) (HI16(p) == 0x8000U)   /* in this program */
+#define IS_YOUNG(p)  (HI16(p) == young_hi)  /* in the nursery */
 #define IS_RAM(p)    ((HI16(p) & 0x8000U) != 0)                  /* dereferenceable; p a variable:
                                                                    the 32-bit & was ~20 instructions */
 #define IS_MATURE(p) ((p) != 0 && !IS_RAM(p))                     /* on the card */
-#define IS_WINDOW(p) (HI16(p) == 0x8005U)   /* a copy of a mature object */
+#define IS_WINDOW(p) (HI16(p) == window_hi) /* a copy of a mature object */
 #define LOW16(p)     ((uint16_t)PBITS(p))
 #define YOUNG_PTR(off) ((obj_t *)(YOUNG_TAG | NURSERY_BASE | (uint32_t)(uint16_t)(off)))
 #define STATIC_PTR(o)  ((obj_t *)(YOUNG_TAG | (uint32_t)(o)))
@@ -243,9 +263,9 @@ _Static_assert(sizeof(obj_t) == 4, "a header is four bytes (HEAP.md)");
 #define AVALUES(o, n) ((obj_t **)(PAYLOAD(o) + 4 * (uint16_t)(n)))
 #define ANAMES(o, n)  ((obj_t **)(PAYLOAD(o) + 8 * (uint16_t)(n)))
 #define APOS(o, n)    ((uint16_t *)(PAYLOAD(o) + 12 * (uint16_t)(n)))   /* positions, 0 none (HEAP.md) */
-/* Bank 7 (VM.md): a primop's scratch while it runs no bytecode -- regex.c's
+/* The scratch bank (VM.md): a primop's while it runs no bytecode -- regex.c's
  * and toml.c's, and listToAttrs' positions -- which no collection touches. */
-#define SCRATCH_BASE  0x00070000UL
+#define SCRATCH_BASE  scratch_base
 #define SCRATCH_W(i)  (((uint16_t *)SCRATCH_BASE)[(uint16_t)(i)])
 #define ATTR_RESERVE  16    /* what a reservation counts an attribute: 12 bytes, a position, padding */
 #define STRBYTES(o)  ((char *)PAYLOAD(o))
@@ -325,7 +345,7 @@ extern uint16_t ctab;              /* the running chunk's first constant, an ind
                                        CONST k is ctab_pool[ctab + k], an absolute indexed load
                                        where a pointer was 32-bit arithmetic (VM.md "Speed") */
 extern obj_t *env;                  /* the current environment LIST, or 0 */
-extern uint16_t nfree;              /* nursery bump pointer (offset in bank 1) */
+extern uint16_t nfree;              /* nursery bump pointer (offset in its bank) */
 extern uint16_t gc_water;           /* where the nursery starts (constants are promoted like anything else) */
 extern uint16_t slot_x;             /* the card's slot * $10, or 0 */
 
@@ -346,7 +366,7 @@ _Noreturn void badnbc(void);
 obj_t *alloc(uint16_t size);        /* size a multiple of 4, >= 8 */
 /* alloc, inline: the nursery's bump, for the hot allocations (VM.md "Speed") */
 #define ALLOC(o, n) do { if ((uint16_t)(n) > (uint16_t)(NURSERY_END - nfree)) nomem(); \
-                         ((uint16_t *)&(o))[0] = nfree; ((uint16_t *)&(o))[1] = 0x8001U; \
+                         ((uint16_t *)&(o))[0] = nfree; ((uint16_t *)&(o))[1] = young_hi; \
                          nfree += (n); } while (0)   /* YOUNG_PTR(nfree), by halves; o a variable */
 obj_t *new_int(int64_t v);
 obj_t *str_alloc(uint16_t len);     /* a STRING with a null context, padded */

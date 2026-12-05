@@ -132,7 +132,16 @@ entry stack, page 1, a block granted and not given back. Any other write
 ends the run: `error: a write to $XXXXXX, which no one owns`. It is kept by
 256-byte page, so a block's slack in its last page passes.
 `target/gsapp/mmtest.c` and `mmfault.c` are its tests (`just a2min-gs mm
-mm-fault`).
+mm-fault`). Every VM run (`--run-nbc` and the front end's modes) has it on:
+the VM's regions are its grants (VM.md "Memory map").
+
+GS/OS clears nothing it grants, so a2min fills every grant with `$A5`.
+`A2MIN_MM_TOP=1` grants from the top of the pool down: the same program,
+its blocks in other banks. And the run's input waits for the VM: at its
+`WDM $A2`, once it has its regions, a2min copies the `.nbc` image into the
+image region, or the source and its name into the source region, where the
+harness block says they are. (`WDM` is a no-op on a 65816; a2min stops at
+any other operand, and orcarun at any `WDM`.)
 
 ## How it was checked
 

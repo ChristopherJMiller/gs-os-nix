@@ -181,7 +181,7 @@ This is D6 meeting the VM. Decided with Chris (2026-09-22): go straight to
 promotion rather than an in-RAM semispace first.
 
 **Where values live.** Every allocation the VM makes is in the **nursery** —
-bank 1, 64 KB ([VM.md](VM.md)), where a young pointer is `$8001xxxx` and
+a bank of 64 KB the Memory Manager grants ([VM.md](VM.md)), where a young pointer is `$80bbxxxx` (`bb` its bank) and
 dereferences directly because the hardware ignores bit 31 — bump-allocated
 (`nfree`). Constants materialised from the `.nbc` image are roots like any other
 (the constant tables), so the first collection promotes them and later ones ignore
@@ -233,7 +233,7 @@ value is promoted before it can die; until mature space was collected
 allocated about 512 KB in total, half the harness card's heap (1 MB then).
 
 **The collection** is `target/heap/nursery.s`'s algorithm on these roots: a Cheney
-copy of the live graph into a staging area in bank 1 (long addressing; the nursery
+copy of the live graph into the stage, a bank of its own (long addressing; the nursery
 is read with `(dp),y`, staging written with `[dp],y`), then `RESERVE` on the card
 and **one `DATA` burst** of the staging area with every young pointer translated by
 the constant `card = base + (staging − STAGE)`. Then every root is rewritten to its
@@ -244,7 +244,7 @@ about one access per byte; garbage never touches it.
 whole object through the card's address register and `DATA` port into a **window**
 and returns the window's address, so every accessor written for young objects
 works unchanged on the copy — including the three columns of a large set. The
-windows are a 60 KB ring in bank 5 (`target/vm/c/data.c`): copies are laid down
+windows are a 60 KB ring in a bank of their own (`target/vm/c/data.c`): copies are laid down
 one after another, and a direct-mapped table of the 64 most recent makes a
 repeated `deref` of the same object — an environment read at every variable, a
 closure body — free. A copy costs `4 + 4 + size` bus accesses (set `A0`, read
@@ -290,7 +290,7 @@ have been promoted while an earlier initialiser allocated), the in-place update
 after forcing a thunk (and the blackholing before), and the visit mark of a deep
 force. When the target is mature, the store goes to the card through the address
 register, and if what it writes is a young pointer, the field — (object, offset) —
-goes in the **remembered set** (`gc.c`, 256 entries in bank 5 above the window
+goes in the **remembered set** (`gc.c`, 256 entries in the windows' bank above the window
 ring). The test is on what is *written*: a thunk forced to an `INT`, `BOOL` or
 `NULL` copies the value in and stores no pointer at all, and a closure copied over
 a thunk writes its environment, which can be young even when the closure is not.

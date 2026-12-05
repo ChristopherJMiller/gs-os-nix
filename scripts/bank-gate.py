@@ -2,7 +2,7 @@
 """bank-gate: where the VM's code and data land, made mechanical (STATUS.md
 "Bank 0", VM.md "The C stack", DECISIONS.md D31).
 
-Five rules, read from what omf2bin and the linker actually produced (the
+Four rules, read from what omf2bin and the linker actually produced (the
 GSIM image and the symbol map, `orcalink +S` / `omf2bin --syms`):
 
   1. Bank 0's size is a ratchet: it must EQUAL the number committed in
@@ -21,11 +21,8 @@ GSIM image and the symbol map, `orcalink +S` / `omf2bin --syms`):
      down from STACK_TOP (D31). The two places that repeat those numbers
      agree with vm.h -- the stub omf2bin wrote into the image (its LDA #top)
      and a2min's tripwire (sim/a2min.cpp).
-  5. No symbol in a bank the VM uses for data -- 1 the nursery, 2 the
-     collector's stage, 3 the .nbc image, 5 the window ring and remembered set,
-     7 the regex engine's, 12-15 the on-target compiler's (VM.md, COMPILER.md).
-     omf2bin skips 5 and 7 as code fills the banks after 4, and stops below
-     12; this is the check that it did.
+  (A fifth -- no code in the banks the VM used for data -- went with plan 2:
+  the VM's regions are whatever the Memory Manager grants, around the code.)
 
 usage: bank-gate.py CVM.bin CVM.map BANK0.txt [--update]
        bank-gate.py --self-test CVM.bin CVM.map BANK0.txt
@@ -40,10 +37,6 @@ import sys
 import tempfile
 
 VMH, A2MIN = "target/vm/c/vm.h", "sim/a2min.cpp"
-DATA_BANKS = {1: "the nursery", 2: "the collector's stage", 3: "the .nbc image",
-              5: "the window ring and remembered set", 7: "the regex engine's NFA and stack",
-              12: "the compiler's scratch and import chain", 13: "the compiler's source",
-              14: "the compiler's working memory", 15: "the compiler's syntax tree"}
 HINT = {"~MOVE": "a struct assignment or a struct passed by value",
         "~SHIFTLEFT": "a variable left shift (shift by constants, or BYTE_OF)",
         "~SHIFTRIGHT": "an unsigned variable right shift",
@@ -109,9 +102,6 @@ def check(binp, mapp, budp, vmh=VMH, a2m=A2MIN, quiet=False):
     b0, org, lib, ledger, syms, stub_top = measure(binp, mapp)
     budget, allowed, want = read_budget(budp)
     bad = []
-    for a, n in syms:
-        if (a >> 16) in DATA_BANKS:
-            bad.append(f"{n} is at ${a:06X}, in bank {a >> 16}, {DATA_BANKS[a >> 16]}: code over VM data")
     if budget is None:
         bad.append(f"no bank0 line in {budp}; run with --update")
     elif b0 != budget:
@@ -202,12 +192,6 @@ def self_test(binp, mapp, budp):
         with open(m, "w") as f:
             f.write(open(mapp).read() + f"{org + 0x101:06X} planted\n")
         expect("a symbol new to bank 0", binp, m, budp, "new in bank 0: planted")
-        with open(m, "w") as f:
-            f.write(open(mapp).read() + "050000 planted\n")
-        expect("a symbol in bank 5", binp, m, budp, "in bank 5")
-        with open(m, "w") as f:
-            f.write(open(mapp).read() + "070000 planted\n")
-        expect("a symbol in bank 7", binp, m, budp, "in bank 7")
         floor = re.search(r"#define STACK_FLOOR +0x[0-9A-F]+U", open(VMH).read()).group(0)
         top = re.search(r"#define STACK_TOP +0x[0-9A-F]+U", open(VMH).read()).group(0)
         low = copy(VMH, "low.h", floor, re.sub(r"0x[0-9A-F]+U", f"0x{org + b0 - 1:04X}U", floor))

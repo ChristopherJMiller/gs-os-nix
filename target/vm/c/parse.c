@@ -30,7 +30,7 @@ struct par { uint8_t kind, pad; uint16_t first; };
 #define TRIV     ((struct tk *)(FRONT_BASE + 0x4C00UL))    /* `trivia_buffer`: trivia not yet given to the builder */
 #define PARS     ((struct par *)(FRONT_BASE + 0x5800UL))   /* the builder's open parents */
 #define WORK     ((struct el *)(FRONT_BASE + 0x6800UL))    /* the builder's children, to $0EFFFF */
-#define STORE    CST_STORE                                  /* finished nodes' children: bank 15 */
+#define STORE    CST_STORE                                  /* finished nodes' children: FRONT_OUT's bank */
 #define RING     512U
 #define PARS_N   1024U
 #define WORK_N   6485U                                      /* ($10000 - $6800) / 6, rounded down */

@@ -45,6 +45,9 @@ public:
     // Called with each block as it is granted (true) and given back (false):
     // a2min's ownership map.
     void (*on_change)(const Block &, bool granted) = nullptr;
+    // Grant from the top of the range down (a2min's A2MIN_MM_TOP): the same
+    // program, its regions in other banks.
+    bool top_down = false;
 
     uint32_t new_handle_record() {
         uint32_t h;
@@ -80,6 +83,30 @@ public:
         }
     }
 
+    // The same, from the top down: the highest place in [lo, hi) that fits.
+    uint32_t find_room_top(uint32_t size, uint32_t lo, uint32_t hi, bool page, bool nocross) {
+        std::vector<std::pair<uint32_t, uint32_t>> gaps;       // free runs, low to high
+        uint32_t cand = lo;
+        for (auto it = blocks.begin(); it != blocks.end(); ++it) {
+            const uint32_t s = it->first, e = s + std::max<uint32_t>(1, it->second.size);
+            if (e <= lo || s >= hi) continue;
+            if (s > cand) gaps.push_back({cand, s});
+            cand = std::max(cand, e);
+        }
+        if (cand < hi) gaps.push_back({cand, hi});
+        for (auto g = gaps.rbegin(); g != gaps.rend(); ++g) {
+            if (g->second - g->first < size) continue;
+            uint32_t start = g->second - size;
+            if (page) start &= ~0xFFu;
+            if (nocross && size <= 0x10000 && ((start >> 16) != ((start + size - 1) >> 16))) {
+                start = ((start + size - 1) & ~0xFFFFu) - size;
+                if (page) start &= ~0xFFu;
+            }
+            if (start >= g->first && start + size <= g->second) return start;
+        }
+        return 0;
+    }
+
     // A block the system already holds (the program the Loader placed, the
     // stack it gave): no room is searched for, and it is nobody's to dispose.
     void reserve(uint32_t addr, uint32_t size, uint16_t uid, uint16_t attr) {
@@ -101,7 +128,8 @@ public:
             else { lo = b << 16; hi = (b << 16) + 0x10000; }
         }
         const uint32_t sz = size ? size : 1;
-        const uint32_t addr = find_room(sz, lo, hi, page, nocross);
+        const uint32_t addr = top_down ? find_room_top(sz, lo, hi, page, nocross)
+                                       : find_room(sz, lo, hi, page, nocross);
         if (addr == 0) { err = 0x0201; return 0; }  // memErr: out of memory
         Block b; b.addr = addr; b.size = size; b.attr = attr; b.uid = uid;
         b.handle = new_handle_record();

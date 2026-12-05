@@ -6,10 +6,11 @@
 
 #include <stdint.h>
 
-/* Bank 7 (VM.md): the compiled NFA, the captures, split's matches and the
+/* The scratch bank (VM.md): the compiled NFA, the captures, split's matches and the
  * executor's stack. A primop's own until it returns: nothing here survives a
  * call that runs bytecode, which could compile a pattern of its own. */
-#define REGEX_BASE  0x00070000UL
+extern uint32_t scratch_base;   /* memory.c: the scratch bank, from the Memory Manager */
+#define REGEX_BASE  scratch_base
 
 #define RX_EINVAL   1   /* not a regular expression: Nix's "invalid regular expression" */
 #define RX_ESPACE   2   /* the bank is full: E_NOMEM (Nix's limit is 100,000 NFA states) */

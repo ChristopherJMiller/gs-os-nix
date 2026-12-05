@@ -102,7 +102,7 @@ libstdc++ reads it.
 
 ## The port
 
-**The NFA.** It is built in **bank 7**, the regex engine's own (VM.md). The
+**The NFA.** It is built in **the scratch bank**, the regex engine's own (VM.md). The
 states are 8 bytes each (opcode, next, and one word that is the alt, the
 byte, the bitmap or the group), at most 7,916 less what the bitmaps and
 captures take. A bracket is compiled
@@ -128,14 +128,14 @@ undone when the search backs out:
 | `F_ALTT`, `F_ALTF` | 1 | `has_sol \|=` the saved value |
 
 `.*` costs 7 bytes a byte of the string, and `(.)*` 18. The stack shares
-bank 7 with the NFA and the matches, so a search deeper than that is E_NOMEM.
+the scratch bank with the NFA and the matches, so a search deeper than that is E_NOMEM.
 
 **Memory and the collector.** Nothing in `regex.c` allocates or runs
 bytecode. Positions are 16-bit offsets, and the pattern and the string are
 views the caller holds. `match.c` checks the pattern and compiles it, forces
 the string, and compiles the pattern **again**: forcing can run a `match` of
-its own, which reuses bank 7 (the fixture's `inner`). Then it searches,
-leaving one record per match in bank 7, which no collection touches. It
+its own, which reuses the scratch bank (the fixture's `inner`). Then it searches,
+leaving one record per match in the scratch bank, which no collection touches. It
 reserves the whole result in one `nursery_reserve`, so that building it
 cannot collect, views the string again, and builds the lists. A result
 larger than a bank (or than the nursery can free) is E_NOMEM.
@@ -150,7 +150,7 @@ too.
 - **Natively, against libstdc++ itself.** A C++ harness built with GCC 15.3
   (the dev shell's compiler) runs `std::regex` exactly as `prim_match` and
   `prim_split` do. `regex.c` is built natively too, with `RX_HOST` and a
-  64 KB buffer for bank 7. Both print the positions of every group, which is
+  64 KB buffer for the scratch bank. Both print the positions of every group, which is
   stricter than the strings Nix shows. Results: 320,000 random cases agree,
   structured patterns and random metacharacter soup with subjects up to 25
   bytes, errors and all (the 13 cases that ran past a second ran past it on
