@@ -24,7 +24,7 @@
 # Then it proves it can fail (D14): a VM built from a copy with the old margin
 # (STACK_MARGIN 256 bytes) must be caught.
 #
-# Usage: stack-stress.sh <a2min> <nbc> <cvm.bin>   (orcabuild on PATH for the self-test)
+# Usage: stack-stress.sh <a2min> <nbc> <cvm.omf>   (orcabuild on PATH for the self-test)
 set -uo pipefail
 
 A2MIN="$1"; NBC="$2"; VM="$3"
@@ -54,13 +54,13 @@ for t in $TESTS; do
     "$NBC" "tests/$t.nix" -o "$WORK/$(basename "$t").nbc" || { echo "cannot compile $t" >&2; exit 1; }
 done
 
-# run <cvm.bin> <test> [room]: a2min's output, the stack starting room bytes over its floor, or at its top
+# run <cvm.omf> <test> [room]: a2min's output, the stack starting room bytes over its floor, or at its top
 run() {
     A2MIN_STACK_ROOM="${3:-}" A2MIN_MOUNT="/pwd/lang=$PWD/tests/$(dirname "$2")" \
         A2MIN_VAR_TEST_VAR=foo "$A2MIN" --run-nbc "$1" "$WORK/$(basename "$2").nbc" 2>&1
 }
 
-# sweep <cvm.bin> <test> [first]: 0 if every top gives the answer or E_NOMEM.
+# sweep <cvm.omf> <test> [first]: 0 if every top gives the answer or E_NOMEM.
 sweep() {
     local vm="$1" t="$2" first="${3:-}" top want got used start ok=0 nomem=0 bad=0
     want=$(tr -d '\n' < "tests/$t.exp")
@@ -99,8 +99,8 @@ cmp -s target/vm/c/vm.h "$WORK/src/vm.h" && { echo "  PATTERN MISS -- update thi
 srcs=""
 for s in $(grep -v '^#' target/vm/c/SOURCES); do srcs="$srcs $WORK/src/$s"; done
 # shellcheck disable=SC2086
-orcabuild -o "$WORK/planted.bin" -O $srcs > "$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; exit 1; }
-if sweep "$WORK/planted.bin" fixtures/eval-okay-derivation-fixed-output first; then
+orcabuild -o "$WORK/planted.omf" -O $srcs > "$WORK/build.log" 2>&1 || { cat "$WORK/build.log" >&2; exit 1; }
+if sweep "$WORK/planted.omf" fixtures/eval-okay-derivation-fixed-output first; then
     echo "STACK STRESS SURVIVED a VM whose checks come too late" >&2; exit 1
 fi
 echo "STACK STRESS OK: no program overflows the C stack at any depth, and a late check is caught"

@@ -60,11 +60,13 @@
         orcarun = self'.callPackage ./nix/pkgs/orcarun.nix { };
         orca-toolchain = self'.callPackage ./nix/pkgs/orca-toolchain.nix { };
         mkOrcaBinary = self'.callPackage ./nix/lib/mkOrcaBinary.nix { };
-        # The VM itself (docs/VM.md): C, compiled by ORCA/C, flattened for a2min.
-        # `nix build .#cvm` -> result/cvm.bin. The sources, in link order, are
-        # target/vm/c/SOURCES -- the one list every build reads.
+        # The VM itself (docs/VM.md): C, compiled by ORCA/C, a GS/OS load file
+        # (plan 2) -- `nix build .#cvm` -> result/cvm.omf and cvm.sym, the
+        # same file a2min launches and the IIgs runs. The sources, in link
+        # order, are target/vm/c/SOURCES -- the one list every build reads.
         cvm = self'.mkOrcaBinary {
           name = "cvm";
+          omf = true;
           srcs = map (f: ./target/vm/c + "/${f}")
             (builtins.filter (l: l != "" && builtins.substring 0 1 l != "#")
               (nixpkgs.lib.splitString "\n" (builtins.readFile ./target/vm/c/SOURCES)));
@@ -232,7 +234,7 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            vm=${ours.cvm}/cvm.bin
+            vm=${ours.cvm}/cvm.omf
             # The VM prints every answer too (print.c), and a2min holds it to its own
             # text: every run below, in every mode, is a test of the target's printer.
             export A2MIN_PRINT=1
@@ -336,7 +338,7 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            vm=${ours.cvm}/cvm.bin
+            vm=${ours.cvm}/cvm.omf
             export A2MIN_PRINT=1                    # the VM's printer held to a2min's, as above
             python3 scripts/scoreboard.py --on-target --a2min ./build/a2min --vm "$vm" \
               --corpus tests/corpus/tvix --corpus tests/fixtures --build build/target \
@@ -365,7 +367,7 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            vm=${ours.cvm}/cvm.bin
+            vm=${ours.cvm}/cvm.omf
             python3 scripts/repl-session.py --a2min ./build/a2min --vm "$vm" | tee "$out"
             python3 scripts/repl-session.py --session light --gc-stress --a2min ./build/a2min --vm "$vm" | tee -a "$out"
             python3 scripts/repl-session.py --self-test --session light --a2min ./build/a2min | tee -a "$out"
@@ -391,7 +393,7 @@
             orcabuild -o gsapp/mmtest.bin -O target/gsapp/mmtest.c
             orcabuild -o gsapp/mmfault.bin -O target/gsapp/mmfault.c
             orcabuild -o gsapp/retapp.bin -O target/gsapp/retapp.c
-            bash scripts/a2min-gs.sh ./build/a2min nbc ${ours.cvm}/cvm.bin gsapp | tee "$out"
+            bash scripts/a2min-gs.sh ./build/a2min nbc ${ours.cvm}/cvm.omf gsapp | tee "$out"
             grep -q "^A2MIN-GS OK" "$out"
           '';
 
@@ -428,7 +430,7 @@
               nbc "tests/fixtures/eval-okay-$f.nix" -o "build/nbc/$f.nbc"
             done
             python3 scripts/verb-economics.py \
-              --a2min ./build/a2min --vm ${ours.cvm}/cvm.bin \
+              --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
               --nbc-dir build/nbc --nbc nbc --crossover 8,32,64,128 | tee "$out"
             grep -q "^VERB ECONOMICS OK" "$out"
           '';
@@ -523,9 +525,9 @@
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
             python3 scripts/scoreboard.py --nbc nbc --a2min ./build/a2min \
-              --vm ${ours.cvm}/cvm.bin --corpus tests/fixtures --build build/nbc \
+              --vm ${ours.cvm}/cvm.omf --corpus tests/fixtures --build build/nbc \
               --expected tests/corpus/expected-pass.txt > /dev/null
-            ./scripts/quiet-clock.sh ./build/a2min ${ours.cvm}/cvm.bin build/nbc \
+            ./scripts/quiet-clock.sh ./build/a2min ${ours.cvm}/cvm.omf build/nbc \
               target/build/storepath_demo_headless.bin tests/vectors/l1.txt | tee "$out"
             grep -q "QUIET CLOCK OK" "$out"
           '';
@@ -628,7 +630,7 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            vm=${ours.cvm}/cvm.bin
+            vm=${ours.cvm}/cvm.omf
             python3 scripts/bench.py --nbc nbc --a2min ./build/a2min --vm "$vm" | tee "$out"
             grep -q "^BENCH OK" "$out"
             awk '!/^#/ && !done { $2 = $2 - 1; done = 1 } { print }' tests/bench/cycles.txt > tight.txt
@@ -655,7 +657,7 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            ./scripts/stack-stress.sh ./build/a2min nbc ${ours.cvm}/cvm.bin | tee "$out"
+            ./scripts/stack-stress.sh ./build/a2min nbc ${ours.cvm}/cvm.omf | tee "$out"
             grep -q "STACK STRESS OK" "$out"
           '';
 
@@ -676,16 +678,16 @@
               -Wall -Wno-DECLFILENAME \
               --Mdir build -o a2min \
               rtl/a2nix_card.v sim/a2min.cpp
-            python3 scripts/front-diff.py --stage lex --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.bin \
+            python3 scripts/front-diff.py --stage lex --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
               --fuzz 20000 | tee "$out"
             grep -q "^FRONT-DIFF OK (lex)" "$out"
-            python3 scripts/front-diff.py --stage cst --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.bin \
+            python3 scripts/front-diff.py --stage cst --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
               --fuzz 20000 | tee -a "$out"
             grep -q "^FRONT-DIFF OK (cst)" "$out"
-            python3 scripts/front-diff.py --stage ast --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.bin \
+            python3 scripts/front-diff.py --stage ast --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
               --fuzz 20000 | tee -a "$out"
             grep -q "^FRONT-DIFF OK (ast)" "$out"
-            python3 scripts/front-diff.py --stage compile --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.bin \
+            python3 scripts/front-diff.py --stage compile --nbc nbc --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
               --fuzz 20000 | tee -a "$out"
             grep -q "^FRONT-DIFF OK (compile)" "$out"
             python3 scripts/front-diff.py --self-test --nbc nbc --a2min ./build/a2min --fuzz 2000 | tee -a "$out"
@@ -740,9 +742,9 @@
           ''
             cp -r ${self}/target ${self}/scripts ${self}/sim .
             chmod -R +w .
-            python3 scripts/bank-gate.py ${ours.cvm}/cvm.bin ${ours.cvm}/cvm.map \
+            python3 scripts/bank-gate.py ${ours.cvm}/cvm.omf ${ours.cvm}/cvm.sym \
               target/vm/bank0.txt > gate.txt || { cat gate.txt; exit 1; }
-            python3 scripts/bank-gate.py --self-test ${ours.cvm}/cvm.bin ${ours.cvm}/cvm.map \
+            python3 scripts/bank-gate.py --self-test ${ours.cvm}/cvm.omf ${ours.cvm}/cvm.sym \
               target/vm/bank0.txt >> gate.txt || { cat gate.txt; exit 1; }
             cat gate.txt
             grep -q "^BANK GATE SELF-TEST OK" gate.txt
@@ -883,7 +885,8 @@
         # The C toolchain (D18): ORCA/C's release, the harness, and the wrapper
         # commands. `nix build .#orcac` fetches the release for this machine.
         inherit (ours) orcac orcarun orca-toolchain;
-        # The VM (docs/VM.md): `nix build .#cvm` -> result/cvm.bin for a2min --run-nbc.
+        # The VM (docs/VM.md): `nix build .#cvm` -> result/cvm.omf, the GS/OS load
+        # file a2min launches and the IIgs runs, and cvm.sym.
         inherit (ours) cvm;
         default = ours.verilated-card;
       } // (hw { inherit pkgs self; }).packages);

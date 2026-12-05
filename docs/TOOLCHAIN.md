@@ -9,6 +9,8 @@
              └──── inside orcarun ──────────┘  inside orcarun                     └─ flat, at $2000
 
   orcabuild -o foo.bin foo.c        all three; mkOrcaBinary { name; srcs; } in the flake
+  orcabuild -o foo.omf foo.c        the first two: the load file GS/OS's Loader takes, and
+                                    foo.sym; mkOrcaBinary { ...; omf = true; } (the VM)
 ```
 
 `sim/orcarun.cpp` is the 65816 core shared with a2min (`sim/cpu65816.h`) wrapped in
@@ -65,16 +67,22 @@ orcacc   [-o NAME] [-I DIR]... [-O] [-d OUTDIR] FILE.c    # -> NAME.root, NAME.a
 orcalink [-o OUT] [-d OUTDIR] NAME...                      # -> OUT, an OMF load file, and OUT.sym
 omf2bin  [--org N] [--syms OUT.sym OUT.map] IN OUT         # -> flat binary for a2min (+ symbol map)
 orcabuild -o OUT.bin [-O] [-I DIR]... FILE.c...            # all three; also OUT.map and OUT.omf
+orcabuild -o OUT.omf [-O] [-I DIR]... FILE.c...            # compile and link: OUT.omf and OUT.sym
 orcarun  --trace ...                                       # every OS/shell/Toolbox call
 just orca-smoke                                            # the smoke test, by hand
 ```
 
+**The VM is not flattened** (plan 2, D34): `cvm.omf` is the GS/OS load file
+itself, which a2min launches as GS/OS does -- with orcarun's Loader, the same
+code (`sim/omf_load.h`; GSOS.md "a2min's Loader and launch") -- and the IIgs
+runs. What follows is for the other programs a2min runs: the test programs,
+the smoke test, the benches.
+
 `omf2bin` places the load file's first segment (code and, in the small memory
 model, every global) page-aligned from `--org` (default `$2000`, where a2min
 loads) and prefixes a 23-byte stub: enter native mode, save the emulation stack
-pointer, give the C code a stack at `$BFFF` (bank 0's top; the VM's runs down
-to `$7000`, over its program: VM.md "The C stack"), `JSL` the entry, restore,
-`RTS` to a2min's halt. Bank 0 ends at `$C000` — the IIgs's I/O space — so a program that
+pointer, give the C code a stack at `$BFFF` (bank 0's top), `JSL` the entry,
+restore, `RTS` to a2min's halt. Bank 0 ends at `$C000` — the IIgs's I/O space — so a program that
 outgrows it puts code in load segments of its own (ORCA/C's `segment "name";`),
 which `omf2bin` places in banks 4 to 12 (skipping 5 and 7, the VM's data,
 and stopping below 13, the on-target compiler's); ORCA/C calls every function with `JSL`,

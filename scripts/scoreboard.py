@@ -97,7 +97,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nbc", help="the fixture generator binary (not with --on-target)")
     ap.add_argument("--a2min", required=True)
-    ap.add_argument("--vm", required=True, help="target/build/cvm.bin (docs/VM.md)")
+    ap.add_argument("--vm", required=True, help="target/build/cvm.omf, the VM's load file (docs/VM.md)")
     ap.add_argument("--corpus", action="append", required=True)
     ap.add_argument("--build", required=True, help="where compiled fixtures go")
     ap.add_argument("--expected", required=True, help="the ratchet file")

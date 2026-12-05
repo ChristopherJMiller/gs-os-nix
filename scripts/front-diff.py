@@ -373,7 +373,7 @@ def self_test(args):
             open(p, "w").write(s.replace(old, new))
             srcs = [os.path.join(src, l.strip()) for l in open("target/vm/c/SOURCES")
                     if l.strip() and not l.startswith("#")]
-            vm = os.path.join(work, "cvm.bin")
+            vm = os.path.join(work, "cvm.omf")
             r = subprocess.run(["orcabuild", "-o", vm, "-O", *srcs], capture_output=True, text=True)
             if r.returncode != 0:
                 print(f"  {name:<44} DID NOT BUILD"); print(r.stdout[-600:], r.stderr[-600:]); ok = False; continue

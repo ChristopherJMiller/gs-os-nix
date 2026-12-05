@@ -177,9 +177,9 @@ mutation-a2min: (asm-test "native_test")
 # fast vs A2MIN_EXACT_CLOCK=1, must be byte-identical; then a broken copy must not be.
 quiet-clock: build-a2min cvm nbc-build asm-headless
     A2MIN_PRINT=1 python3 scripts/scoreboard.py --nbc {{NBC}} --a2min ./sim/build_a2min/a2min \
-        --vm target/build/cvm.bin --corpus tests/fixtures --build target/build/nbc-fixtures \
+        --vm target/build/cvm.omf --corpus tests/fixtures --build target/build/nbc-fixtures \
         --expected tests/corpus/expected-pass.txt > /dev/null
-    ./scripts/quiet-clock.sh ./sim/build_a2min/a2min target/build/cvm.bin \
+    ./scripts/quiet-clock.sh ./sim/build_a2min/a2min target/build/cvm.omf \
         target/build/nbc-fixtures target/build/storepath_demo_headless.bin {{VECTORS}}
 
 # float.c, built by ORCA/C, against the host's own IEEE-754 and printf, bit for
@@ -198,7 +198,7 @@ c-lint:
 # it; it must end under the C stack's floor, which the stub and a2min's
 # tripwire must agree on with vm.h (D31); and no symbol in a data bank.
 bank-gate *flags: cvm
-    python3 scripts/bank-gate.py target/build/cvm.bin target/build/cvm.map target/vm/bank0.txt {{flags}}
+    python3 scripts/bank-gate.py target/build/cvm.omf target/build/cvm.sym target/vm/bank0.txt {{flags}}
 
 # ORCA/C's lint and the memory map's static asserts can fail: a planted
 # violation of each, in a copy, must stop the build (D14).
@@ -215,28 +215,28 @@ mutation-vm: build-a2min nbc-build
 # The interpreter's speed against tests/bench/cycles.txt (scripts/bench.py, D29):
 # slower fails; faster asks for `just bench-update`.
 bench *flags: build-a2min cvm nbc-build
-    python3 scripts/bench.py --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin {{flags}}
+    python3 scripts/bench.py --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf {{flags}}
 
 bench-update: (bench "--update")
 
 # The on-target compiler against nbc, stage by stage (docs/COMPILER.md, D33):
 # every .nix in the repository, `fuzz` mutants of them, then planted bugs.
 front-diff fuzz="20000": build-a2min cvm nbc-build
-    python3 scripts/front-diff.py --stage lex --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --fuzz {{fuzz}}
-    python3 scripts/front-diff.py --stage cst --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --fuzz {{fuzz}}
-    python3 scripts/front-diff.py --stage ast --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --fuzz {{fuzz}}
-    python3 scripts/front-diff.py --stage compile --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --fuzz {{fuzz}}
+    python3 scripts/front-diff.py --stage lex --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --fuzz {{fuzz}}
+    python3 scripts/front-diff.py --stage cst --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --fuzz {{fuzz}}
+    python3 scripts/front-diff.py --stage ast --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --fuzz {{fuzz}}
+    python3 scripts/front-diff.py --stage compile --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --fuzz {{fuzz}}
     python3 scripts/front-diff.py --self-test --nbc {{NBC}} --a2min ./sim/build_a2min/a2min --fuzz 2000
 
 # Every deep program at every stack depth, under a2min's tripwire (VM.md "The C stack").
 stack-stress: build-a2min cvm nbc-build
-    ./scripts/stack-stress.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin
+    ./scripts/stack-stress.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.omf
 
 # The phase counters for one .nix, bounded by cycles rather than wall clock (D19).
 phases file budget="400000000": build-a2min cvm nbc-build
     mkdir -p target/build
     {{NBC}} {{file}} -o target/build/$(basename {{file}} .nix).nbc
-    A2MIN_BUDGET={{budget}} ./sim/build_a2min/a2min --run-nbc target/build/cvm.bin \
+    A2MIN_BUDGET={{budget}} ./sim/build_a2min/a2min --run-nbc target/build/cvm.omf \
         target/build/$(basename {{file}} .nix).nbc | grep -a "cycles\|phases\|profile\|\\$\|result\|error"
 
 # How many cycles does the 65816 spend on a 64x64 multiply by itself?
@@ -277,15 +277,17 @@ orca-smoke: build-a2min
 # first object.
 CVM_SRCS := `grep -v '^#' target/vm/c/SOURCES | sed 's|^|target/vm/c/|' | tr '\n' ' '`
 
-# Compile, link and flatten the VM to target/build/cvm.bin.
+# Compile and link the VM: target/build/cvm.omf, the GS/OS load file a2min
+# launches and the IIgs runs (plan 2), and cvm.sym, the linker's symbols.
 cvm:
     mkdir -p target/build
-    orcabuild -o target/build/cvm.bin -O {{CVM_SRCS}}
+    rm -f target/build/cvm.bin target/build/cvm.map   # the flat image, before plan 2
+    orcabuild -o target/build/cvm.omf -O {{CVM_SRCS}}
 
 # a2min standing in for the IIgs under GS/OS (plan 2): every case, or the
 # ones named (`just a2min-gs page3`). Also checks.a2min-gs.
 a2min-gs *cases: build-a2min cvm nbc-build gsapp
-    bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin target/build/gsapp {{cases}}
+    bash scripts/a2min-gs.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.omf target/build/gsapp {{cases}}
 
 # a2min's GS/OS-world test programs (target/gsapp), each a .bin and the OMF
 # load file beside it (.omf, for --run-app): the Memory Manager as the
@@ -300,13 +302,13 @@ gsapp:
 run-nbc file: build-a2min cvm nbc-build
     mkdir -p target/build
     {{NBC}} {{file}} -o target/build/$(basename {{file}} .nix).nbc
-    ./sim/build_a2min/a2min --run-nbc target/build/cvm.bin target/build/$(basename {{file}} .nix).nbc
+    ./sim/build_a2min/a2min --run-nbc target/build/cvm.omf target/build/$(basename {{file}} .nix).nbc
 
 # THE HEADLINE METRIC: run the vendored tvix corpus and the fixtures on the VM
 # and count. tests/corpus/expected-pass.txt is the ratchet.
 scoreboard *flags: build-a2min cvm nbc-build
     A2MIN_PRINT=1 python3 scripts/scoreboard.py --nbc {{NBC}} --a2min ./sim/build_a2min/a2min \
-        --vm target/build/cvm.bin --corpus tests/corpus/tvix --corpus tests/fixtures \
+        --vm target/build/cvm.omf --corpus tests/corpus/tvix --corpus tests/fixtures \
         --build target/build/nbc --expected tests/corpus/expected-pass.txt {{flags}}
     ./scripts/fixture-purity.sh target/build/nbc
 
@@ -315,30 +317,30 @@ scoreboard-update: (scoreboard "--update")
 # M3: typed lines, each compiled, run and printed by the VM (COMPILER.md "Stage 4"):
 # the session against the host's answers, then the light one under GC stress.
 repl-session: build-a2min cvm
-    python3 scripts/repl-session.py --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin
-    python3 scripts/repl-session.py --session light --gc-stress --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin
+    python3 scripts/repl-session.py --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf
+    python3 scripts/repl-session.py --session light --gc-stress --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf
 
 # Type at the VM yourself: an expression a line; the end of the input (Ctrl-D) ends it.
 repl: build-a2min cvm
-    ./sim/build_a2min/a2min --repl target/build/cvm.bin
+    ./sim/build_a2min/a2min --repl target/build/cvm.omf
 
 # The same, the VM compiling every test itself (a2min --run-nix; COMPILER.md "Stage 4").
 scoreboard-target *flags: build-a2min cvm
     A2MIN_PRINT=1 python3 scripts/scoreboard.py --on-target --a2min ./sim/build_a2min/a2min \
-        --vm target/build/cvm.bin --corpus tests/corpus/tvix --corpus tests/fixtures \
+        --vm target/build/cvm.omf --corpus tests/corpus/tvix --corpus tests/fixtures \
         --build target/build/nix-target --expected tests/corpus/expected-pass.txt {{flags}}
 
 # Just the fixtures, normally and with a collection at every boundary.
 fixtures *flags: build-a2min cvm nbc-build
     A2MIN_PRINT=1 python3 scripts/scoreboard.py --nbc {{NBC}} --a2min ./sim/build_a2min/a2min \
-        --vm target/build/cvm.bin --corpus tests/fixtures \
+        --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt {{flags}}
 
 # With a collection at every boundary; what a2min's 2.5G-cycle budget cannot
 # hold is in tests/corpus/skip-gc-stress.txt.
 fixtures-gc: build-a2min cvm nbc-build
     A2MIN_PRINT=1 python3 scripts/scoreboard.py --nbc {{NBC}} \
-        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --corpus tests/fixtures \
+        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt --gc-stress \
         --skip-file tests/corpus/skip-gc-stress.txt
 
@@ -346,14 +348,14 @@ fixtures-gc: build-a2min cvm nbc-build
 # so it exercises the remembered set (D20).
 fixtures-gc-period k="3": build-a2min cvm nbc-build
     A2MIN_GC_PERIOD={{k}} python3 scripts/scoreboard.py --nbc {{NBC}} \
-        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --corpus tests/fixtures \
+        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt --gc-stress \
         --skip-file tests/corpus/skip-gc-stress.txt
 
 # The fixtures with every nursery_reserve() collecting, needed or not (vm.h).
 fixtures-reserve: build-a2min cvm nbc-build
     A2MIN_RESERVE_STRESS=1 python3 scripts/scoreboard.py --nbc {{NBC}} \
-        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --corpus tests/fixtures \
+        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt
 
 # The fixtures through the card's moving collector: a nursery collection at
@@ -361,20 +363,20 @@ fixtures-reserve: build-a2min cvm nbc-build
 # space (HEAP.md "Collecting mature space"), needed or not.
 fixtures-mature k="1": build-a2min cvm nbc-build
     A2MIN_MATURE_STRESS={{k}} python3 scripts/scoreboard.py --nbc {{NBC}} \
-        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --corpus tests/fixtures \
+        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt --gc-stress \
         --skip-file tests/corpus/skip-mature-stress.txt
 
 # The fixture that fills a card's half, on a card small enough (512 KB a half)
 # that it does: a2min's 8 MB halves never fill (scripts/small-card.sh).
 fixtures-small-card: build-a2min cvm nbc-build
-    ./scripts/small-card.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.bin
+    ./scripts/small-card.sh ./sim/build_a2min/a2min {{NBC}} target/build/cvm.omf
 
 # The fixtures with a one-entry remembered set, so it fills (D20). Not under GC
 # stress, which promotes every value before it can be stored young.
 fixtures-rset: build-a2min cvm nbc-build
     A2MIN_RSET_LIMIT=1 python3 scripts/scoreboard.py --nbc {{NBC}} \
-        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.bin --corpus tests/fixtures \
+        --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf --corpus tests/fixtures \
         --build target/build/nbc-fixtures --expected tests/corpus/expected-pass.txt
 
 # Promotion at every boundary is the default, because without it nothing on a
@@ -383,7 +385,7 @@ fixtures-rset: build-a2min cvm nbc-build
 # Price each card verb against the CPU doing the same work, on real programs.
 verb-economics *flags: build-a2min cvm nbc-build
     python3 scripts/verb-economics.py --a2min ./sim/build_a2min/a2min \
-        --vm target/build/cvm.bin --nbc-dir target/build/nbc-fixtures \
+        --vm target/build/cvm.omf --nbc-dir target/build/nbc-fixtures \
         --only "{{VERB_WORKLOAD}}" --nbc {{NBC}} --crossover 8,32,64,128 {{flags}}
 
 # Run ORCA/C on one file with the call trace on, using the tree's harness.

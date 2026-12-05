@@ -464,6 +464,15 @@ bool tool_trap() {
     return true;
 }
 
+// A program launched as GS/OS launches it (--run-app, load_app, and the VM's
+// cvm.omf): entry != 0. The main segment is the load file's first, ORCA/C's
+// blank segment: the code that is not in a `segment`, and every global.
+struct AppLaunch {
+    uint32_t entry = 0, dp = 0, dp_size = 0;
+    uint32_t main_base = 0, main_len = 0;
+    std::map<uint16_t, uint32_t> segbase;        // segment number -> where it was loaded
+} app;
+
 // --- Harness plumbing ----------------------------------------------------------------
 // omf2bin's stub gives the program the stack from $BFFF down to $7000 (the
 // VM's, docs/VM.md "The C stack"), and JSLs to its entry: that stack is the
@@ -524,10 +533,10 @@ bool load_image(const char *bin_path, size_t *size_out = nullptr) {
 // The harness block of the program just loaded: exactly one copy of its
 // signature, the block $E0 under it. None is not the VM (or one from before
 // plan 2); two would make every flag a guess.
-bool find_harness(const char *what) {
+bool find_harness(const char *what, uint32_t lo = 0, uint32_t hi = RAM_BYTES) {
     uint32_t found = 0;
     unsigned n = 0;
-    for (uint32_t a = 0; a + 8 <= RAM_BYTES; ++a)
+    for (uint32_t a = lo; a + 8 <= hi; ++a)
         if (ram[a] == 'A' && std::memcmp(&ram[a], HB_SIGNATURE, 8) == 0) { found = a; ++n; }
     if (n != 1 || found < HB_SIG) {
         std::fprintf(stderr, "%s: %s the harness block's signature %s; a2min needs exactly one\n",
@@ -580,8 +589,9 @@ bool trace_on = false;   // --trace-cpu: every instruction to stderr
 // superlinear cost were each disproved by a slow experiment: the instrument is
 // cheaper than the guessing.
 bool profile_on = false;
-std::uint64_t pc_pages[256];      // bank-0 page (pc >> 8) -> instructions seen
-std::uint64_t pc_other = 0;       // anything outside bank 0
+std::uint64_t pc_pages[256];      // the main bank's page (pc >> 8) -> instructions seen
+std::uint64_t pc_other = 0;       // anything outside it
+uint32_t pc_bank = 0;             // the main bank: bank 0 for a flat image, the main segment's launched
 
 // A2MIN_SYMBOLS=<file.map> ("ADDRESS NAME" lines; orcabuild writes one next to
 // the .bin from the linker's +S table): the profile by FUNCTION, in cycles, and
@@ -603,11 +613,20 @@ std::size_t sym_of(uint32_t a) {
     return it == syms.begin() ? NO_SYM : static_cast<std::size_t>(it - syms.begin() - 1);
 }
 
+// Either "ADDRESS NAME" lines (omf2bin's .map) or, for a launched program, the
+// linker's +S table (orcabuild's .sym), placed by the Loader's segment bases.
 void load_symbols(const char *path) {
     std::ifstream f(path);
     if (!f) { std::fprintf(stderr, "a2min: cannot read A2MIN_SYMBOLS=%s\n", path); std::exit(2); }
-    std::string addr, name;
-    while (f >> addr >> name) syms.push_back({static_cast<uint32_t>(std::strtoul(addr.c_str(), nullptr, 16)), name});
+    const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (text.find("Global symbol table") != std::string::npos) {
+        for (const auto &s : omf::symbols(text, app.segbase)) syms.push_back({s.first, s.second});
+    } else {
+        std::istringstream in(text);
+        std::string addr, name;
+        while (in >> addr >> name) syms.push_back({static_cast<uint32_t>(std::strtoul(addr.c_str(), nullptr, 16)), name});
+    }
+    if (syms.empty()) { std::fprintf(stderr, "a2min: no symbols in A2MIN_SYMBOLS=%s\n", path); std::exit(2); }
     std::sort(syms.begin(), syms.end(), [](const Sym &a, const Sym &b) { return a.addr < b.addr; });
     for (std::size_t i = 0; i < syms.size(); ++i) sym_at.emplace(syms[i].addr, i);
 }
@@ -692,13 +711,11 @@ bool sp_armed = false;
 // Speed is its own roadmap item with its own gate; this is a hang detector,
 // and a program that truly never halts now costs ~12 s. The mutation runners
 // set their own budget.
-// A program launched as GS/OS launches it (--run-app, load_app): entry != 0.
-struct AppLaunch { uint32_t entry = 0, dp = 0, dp_size = 0; } app;
-
 bool run_to_halt(uint64_t budget = 2'500'000'000) {
     // A2MIN_BUDGET overrides the cycle budget: GC-stress runs of the C VM need more.
     if (const char *b = std::getenv("A2MIN_BUDGET")) budget = std::strtoull(b, nullptr, 0);
     if (const char *p = std::getenv("A2MIN_PROFILE")) profile_on = (p[0] == '1');
+    pc_bank = app.entry ? app.main_base >> 16 : 0;
     if (const char *s = std::getenv("A2MIN_SYMBOLS"); s && *s && profile_on && syms.empty()) load_symbols(s);
     if (const char *b = std::getenv("A2MIN_BUSLOG")) buslog_on = (b[0] == '1');
     bus.halted = false;
@@ -749,7 +766,7 @@ bool run_to_halt(uint64_t budget = 2'500'000'000) {
                          cpu.a, cpu.x, cpu.y, cpu.sp, cpu.dp, cpu.packP());
         if (profile_on) {
             const std::uint32_t pa = cpu.pcaddr();
-            if ((pa >> 16) == 0) ++pc_pages[(pa >> 8) & 0xFF];
+            if ((pa >> 16) == pc_bank) ++pc_pages[(pa >> 8) & 0xFF];
             else ++pc_other;
             if (!syms.empty()) {
                 profile_entry(pa);
@@ -1008,7 +1025,7 @@ std::string fmt_value(uint32_t ptr, int depth, std::unordered_set<uint32_t> &see
 
 // --- L4: run one .nbc fixture on the 65816 VM --------------------------------------
 //
-//   a2min --run-nbc <cvm.bin> <fixture.nbc>
+//   a2min --run-nbc <cvm.omf> <fixture.nbc>
 //
 // Loads the VM (target/vm/c, flattened by omf2bin) at $2000, puts the fixture
 // in the image region when the VM has its regions (the WDM, below), runs to
@@ -1060,8 +1077,10 @@ void wdm_hook(uint8_t sig, uint32_t at) {
     }
 }
 
+bool load_vm(const char *path);             // the VM, launched or flat (below)
+
 int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
-    if (!load_image(vm_path) || !find_harness(vm_path)) return 2;
+    if (!load_vm(vm_path)) return 2;
     own_on = true;                              // the VM writes only what it was given (plan 2)
     your_card_only = true;                      // and reaches only the card's slot (Task 5)
     // Every flag, so the block's own defaults (the REPL, GS/OS, printing: what
@@ -1234,15 +1253,16 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     }
     if (profile_on) {
         // Top pages by instruction count, so a routine can be identified from the
-        // omf2bin layout even without a symbol map.
+        // layout even without a symbol map: the main segment's bank, where the
+        // code no `segment` names and the runtime routines are.
         std::vector<std::pair<std::uint64_t, int>> v;
         for (int i = 0; i < 256; ++i) if (pc_pages[i]) v.push_back({pc_pages[i], i});
         std::sort(v.rbegin(), v.rend());
-        std::printf("  profile: bank 0 by page (top %zu of %zu), %llu instructions outside bank 0\n",
-                    v.size() < 8 ? v.size() : 8, v.size(),
+        std::printf("  profile: bank $%02X by page (top %zu of %zu), %llu instructions outside it\n",
+                    pc_bank, v.size() < 8 ? v.size() : 8, v.size(),
                     static_cast<unsigned long long>(pc_other));
         for (size_t i = 0; i < v.size() && i < 8; ++i)
-            std::printf("    $%02X00-$%02XFF %12llu  %5.1f%%\n", v[i].second, v[i].second,
+            std::printf("    $%02X%02X00-$%02X%02XFF %12llu  %5.1f%%\n", pc_bank, v[i].second, pc_bank, v[i].second,
                         static_cast<unsigned long long>(v[i].first),
                         100.0 * v[i].first / cpu.instructions);
         if (!syms.empty()) print_symbol_profile();
@@ -1399,7 +1419,10 @@ bool load_app(const char *path) {
         uint16_t err;
         const uint32_t h = mm.alloc(size, APP_UID, attr, 0, err);
         if (!h) app_fatal("%s: no room for segment %u (%u bytes): error $%04X", path, s.segnum, size, err);
-        return A2Host::r32(h);
+        const uint32_t at = A2Host::r32(h);
+        app.segbase[s.segnum] = at;
+        if (!dpstack && !app.main_len) { app.main_base = at; app.main_len = size; }
+        return at;
     });
     app.entry = L.entry;
     app.dp = L.dp_addr;
@@ -1412,7 +1435,26 @@ bool load_app(const char *path) {
         app.dp_size = 0x1000;
     }
     own_entry = L.entry;
+    bank0_end = app.dp + app.dp_size;           // bank 0 above it is free, then the program's stack
     return true;
+}
+
+// The VM, from either form: its OMF load file launched as GS/OS launches it
+// (cvm.omf, plan 2), or a flat or GSIM image at $2000 behind omf2bin's stub.
+// The harness block is found in the main segment, or anywhere in the image.
+bool is_omf(const char *path) {
+    std::ifstream f(path, std::ios::binary);
+    uint8_t h[0x30] = {};
+    if (!f.read(reinterpret_cast<char *>(h), sizeof h)) return false;
+    // a v1/v2 header: four-byte numbers, little-endian; a flat image starts
+    // with the stub's CLC XCE, a GSIM image with "GSIM"
+    return h[0x0E] == 4 && (h[0x0F] == 1 || h[0x0F] == 2) && h[0x20] == 0 &&
+           !(h[0] == 0x18 && h[1] == 0xFB) && std::memcmp(h, "GSIM", 4) != 0;
+}
+
+bool load_vm(const char *path) {
+    if (is_omf(path)) return load_app(path) && find_harness(path, app.main_base, app.main_base + app.main_len);
+    return load_image(path) && find_harness(path);
 }
 
 int run_app(const char *path) {

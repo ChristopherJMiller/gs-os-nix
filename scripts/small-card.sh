@@ -25,7 +25,7 @@
 # And a2min refuses an A2MIN_CARD_HALF it cannot build a card of, rather than
 # reading a prefix of it or rounding it.
 #
-# Usage: small-card.sh <a2min> <nbc> <cvm.bin>
+# Usage: small-card.sh <a2min> <nbc> <cvm.omf>
 set -uo pipefail
 
 A2MIN="$1"; NBC="$2"; VM="$3"

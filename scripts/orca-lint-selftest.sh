@@ -18,7 +18,7 @@ fresh() { rm -rf "$WORK/src"; cp -r target/vm/c "$WORK/src"; }
 build() {
     local s list=""
     for s in $SRCS; do list="$list $WORK/src/$s"; done
-    orcabuild -o "$WORK/cvm.bin" -O $list > "$WORK/log" 2>&1
+    orcabuild -o "$WORK/cvm.omf" -O $list > "$WORK/log" 2>&1
 }
 
 echo "=== ORCA/C lint and static asserts (D14) ==="

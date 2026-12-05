@@ -159,7 +159,7 @@ def self_test(args):
                 print(f"  {name:<40} PATTERN MISS -- update this self-test"); ok = False; continue
             open(p, "w").write(s.replace(old, new))
             srcs = [os.path.join(src, l.strip()) for l in open("target/vm/c/SOURCES") if l.strip() and not l.startswith("#")]
-            vm = os.path.join(work, "cvm.bin")
+            vm = os.path.join(work, "cvm.omf")
             r = subprocess.run(["orcabuild", "-o", vm, "-O", *srcs], capture_output=True, text=True)
             if r.returncode != 0:
                 print(f"  {name:<40} DID NOT BUILD"); ok = False; continue

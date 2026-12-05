@@ -4,6 +4,8 @@
 #   orcalink [-o OUT] [-d OUTDIR] [-X] NAME...                  -> OUT (OMF load file)
 #   omf2bin  [--org N] IN OUT                                   -> flat binary for a2min
 #   orcabuild -o OUT.bin [-O] [-I DIR]... FILE.c...             -> all three
+#   orcabuild -o OUT.omf [-O] [-I DIR]... FILE.c...             -> the load file, and
+#                                                    OUT.sym, the linker's symbol table
 #
 # Each command stages its inputs into a scratch directory that orcarun presents to
 # the program as GS/OS prefix 0, runs the real ORCA binary on it, and copies the
@@ -148,7 +150,7 @@ let
         esac
       done
       [ -n "$out" ] && [ "''${#srcs[@]}" -gt 0 ] \
-        || { echo "usage: orcabuild -o OUT.bin [-O] [-I DIR]... [--org N] FILE.c..." >&2; exit 2; }
+        || { echo "usage: orcabuild -o OUT.bin|OUT.omf [-O] [-I DIR]... [--org N] FILE.c..." >&2; exit 2; }
       stage=$(mktemp -d)
       trap 'rm -rf "$stage"' EXIT
       names=()
@@ -159,10 +161,21 @@ let
       done
       name=$(basename "$out"); name=''${name%.*}
       orcalink -d "$stage" -o "$name" "''${names[@]}"
-      # OUT.map: "ADDRESS NAME" per symbol, for A2MIN_SYMBOLS (docs/VM.md)
-      omf2bin "''${org[@]}" --syms "$stage/$name.sym" "''${out%.*}.map" "$stage/$name" "$out"
-      # the OMF load file next to the binary, for coff/lseg-style inspection
-      cp "$stage/$name" "''${out%.*}.omf"
+      case "$out" in
+        *.omf)
+          # The load file itself, as GS/OS's Loader takes it and a2min
+          # launches it (plan 2), with the linker's symbol table beside it:
+          # a2min places it by the segments' bases (A2MIN_SYMBOLS).
+          cp "$stage/$name" "$out"
+          cp "$stage/$name.sym" "''${out%.*}.sym"
+          ;;
+        *)
+          # OUT.map: "ADDRESS NAME" per symbol, for A2MIN_SYMBOLS (docs/VM.md)
+          omf2bin "''${org[@]}" --syms "$stage/$name.sym" "''${out%.*}.map" "$stage/$name" "$out"
+          # the OMF load file next to the binary, for --run-app and inspection
+          cp "$stage/$name" "''${out%.*}.omf"
+          ;;
+      esac
     '';
   };
 in

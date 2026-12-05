@@ -11,7 +11,7 @@
 # quiet period is built from a COPY of the sources, and the same comparison
 # must catch it.
 #
-# Usage: quiet-clock.sh <a2min> <cvm.bin> <nbc-dir> <m2-bin> <vectors>
+# Usage: quiet-clock.sh <a2min> <cvm.omf> <nbc-dir> <m2-bin> <vectors>
 set -uo pipefail
 
 A2MIN="$1"; VM="$2"; NBCDIR="$3"; M2BIN="$4"; VECTORS="$5"

@@ -137,7 +137,7 @@ def run_nbc_tool(nbc, src, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--a2min", required=True)
-    ap.add_argument("--vm", required=True, help="the flattened VM (target/build/cvm.bin)")
+    ap.add_argument("--vm", required=True, help="the VM's load file (target/build/cvm.omf)")
     ap.add_argument("--nbc-dir", required=True, help="compiled .nbc files to use as the workload")
     # The "no card at all" row under GC stress copies every live object at every
     # boundary in RAM: eval-okay-hashstring needs 1.4G cycles there (~10 s) and

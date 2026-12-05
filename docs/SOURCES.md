@@ -35,7 +35,7 @@ Two consequences to keep:
 - **Never push the built ORCA tree to a public binary cache**, such as a public
   Cachix. That would be redistribution. cache.nixos.org never builds unfree
   packages.
-- **Binaries compiled with it** (`target/build/cvm.bin`) link Byte Works'
+- **Binaries compiled with it** (`target/build/cvm.omf`) link Byte Works'
   runtime libraries (ORCALib, SysLib). None is committed (`target/build/` is
   ignored). Check what Byte Works permits for linked runtimes before
   publishing one.

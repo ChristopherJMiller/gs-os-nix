@@ -1,8 +1,9 @@
 /* main.c -- entry, the loader, error exit and result reporting.
  *
  * vm_entry is the first function in the first file of the link, so it is the
- * load file's entry point: omf2bin's stub JSLs here in native mode on the
- * stack it was given. It takes its memory from the Memory Manager -- the
+ * load file's entry point: GS/OS -- or a2min, launching it as GS/OS does --
+ * starts it in native mode on the direct page and stack the launch gave it
+ * (plan 2, D34). It takes its memory from the Memory Manager -- the
  * regions, then a bank-0 block for the C stack, to which it moves S -- and
  * never returns: GS/OS's Quit ends it. No ORCALib start-up.
  */
@@ -31,8 +32,8 @@ obj_t *imports[CHUNK_MAX];
 uint16_t nchunks;
 
 /* The shared singletons. Immutable: FORCE never touches a value, and nothing
- * else writes through a pointer it did not just allocate. They live in this
- * program (bank 0); their pointers carry the RAM bit like young ones. */
+ * else writes through a pointer it did not just allocate. They live in the
+ * main segment; their pointers carry the RAM bit like young ones. */
 static struct { obj_t h; uint8_t v[4]; } true_s  = { { T_BOOL, 0, 0, 0 }, { 1, 0, 0, 0 } };
 static struct { obj_t h; uint8_t v[4]; } false_s = { { T_BOOL, 0, 0, 0 }, { 0, 0, 0, 0 } };
 static struct { obj_t h; uint8_t v[4]; } null_s  = { { T_NULL, 0, 0, 0 }, { 0, 0, 0, 0 } };
@@ -59,10 +60,17 @@ static void diag_write(void);
 /* FIRST in this file, and this file first in the link: the load file's entry
  * point is the first function of the first object, and the first cut had
  * err_exit here -- a2min entered it with garbage and longjmp'd through an
- * unset buffer. One run, or M3's loop of them (repl.c), each vm_once. */
+ * unset buffer. One run, or M3's loop of them (repl.c), each vm_once.
+ * GS/OS launches a program with no data bank of its own (DBR $00, as a2min
+ * does): the globals are addressed through it, so it is set to this
+ * segment's bank before anything reads one (plan 2). */
 void vm_entry(void)
 {
     uint16_t top;
+    asm {
+        phk
+        plb
+    }
     regions_init();
     top = stack_init();
     asm {

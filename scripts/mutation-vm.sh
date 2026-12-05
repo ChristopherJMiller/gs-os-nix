@@ -86,18 +86,18 @@ run_one() {
     want=$(tr -d '\n' < "tests/fixtures/$t.exp")
     case $mode in
         limit:*)  got=$(A2MIN_MOUNT="$mnt" A2MIN_RSET_LIMIT=${mode#*:} A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
         period:*) got=$(A2MIN_MOUNT="$mnt" A2MIN_GC_PERIOD=${mode#*:} A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc-gc-stress "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc-gc-stress "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
         both:*)   got=$(A2MIN_MOUNT="$mnt" A2MIN_GC_PERIOD=${mode#*:} A2MIN_RSET_LIMIT=1 A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc-gc-stress "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc-gc-stress "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
         reserve:*) got=$(A2MIN_MOUNT="$mnt" A2MIN_RESERVE_STRESS=${mode#*:} A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
         mask:*)   got=$(A2MIN_MOUNT="$mnt" A2MIN_VERB_MASK=${mode#*:} A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
         mature:*) got=$(A2MIN_MOUNT="$mnt" A2MIN_GC_PERIOD=4 A2MIN_RSET_LIMIT=1 A2MIN_MATURE_STRESS=${mode#*:} \
                         A2MIN_BUDGET=$BUDGET "$A2MIN" \
-                        --run-nbc-gc-stress "$WORK/cvm.bin" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
+                        --run-nbc-gc-stress "$WORK/cvm.omf" "$WORK/$t.nbc" 2>&1 | sed -n 's/^result: //p; /^error: /p') ;;
     esac
     [ "$got" = "$want" ]
 }
@@ -123,7 +123,7 @@ build() {
     done
     # shellcheck disable=SC2086
     orcalink -d "$WORK/stage" -o cvm $objs >> "$WORK/build.log" 2>&1 || return 1
-    omf2bin --syms "$WORK/stage/cvm.sym" "$WORK/cvm.map" "$WORK/stage/cvm" "$WORK/cvm.bin" >> "$WORK/build.log" 2>&1
+    cp "$WORK/stage/cvm" "$WORK/cvm.omf"           # the load file a2min launches (plan 2)
 }
 
 # The baseline: every fixture in every mode, each fixture timed, so that the

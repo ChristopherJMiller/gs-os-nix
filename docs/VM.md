@@ -10,37 +10,42 @@ was removed at parity: commit 05ce616 is the last with both, and `promote.s` and
 ## Memory map
 
 The 65816 has 16 MB; the IIgs under GS/OS gives a program a few banks of it.
-The VM is compiled with ORCA/C's **small memory model** (the default): code and
-global scalars share one static segment, addressed absolutely through the data
-bank register, which `omf2bin`'s stub leaves at bank 0. Everything else the VM
-asks the Memory Manager for at start (plan 2), a whole bank a region, and
-reaches through 32-bit pointers, which ORCA/C dereferences with `[dp],Y`
-regardless of model.
+The VM is a GS/OS application (plan 2, D34): one load file, `cvm.omf`, which
+GS/OS's Loader -- or a2min's, orcarun's own (GSOS.md "a2min's Loader and
+launch") -- loads, putting each segment where the Memory Manager grants it.
+It is compiled with ORCA/C's **small memory model** (the default): code and
+global scalars share the main segment, addressed absolutely through the data
+bank register, which `vm_entry` sets to the main segment's bank (`PHK PLB`)
+before anything reads a global -- GS/OS launches a program with no data bank
+of its own. Everything else the VM asks the Memory Manager for at start, a
+whole bank a region and a bank-0 block for the C stack, and reaches through
+32-bit pointers, which ORCA/C dereferences with `[dp],Y` regardless of model,
+or by long address (the card's registers, `$E0C0nX`).
 
 ```
-bank 0
-  $0300  page 3: never written           the harness block's until 2026-12-04; on the IIgs
-                                         it is GS/OS's and ProDOS 8's, and a2min ends a
-                                         VM run that writes it
-  $0400  free                            the C stack's until 2026-10-27 (D31); a2min's
-                                         tripwire ends a run that writes here
-  $2000  the program                     omf2bin's stub, main.c, every global, the runtime
-                                         routines: 16 KB, every symbol in target/vm/bank0.txt
+the main segment   ORCA/C's blank segment, wherever the Loader puts it (a2min's first
+                   fit: $020000): main.c, every global, the runtime routines -- 16 KB,
+                   every symbol in target/vm/bank0.txt
          globals: value stack (4 KB), RSTACK (320 × 4 B), FSTACK (256 × 4 B), CATCH (12),
                   CTAB (2 KB), CHUNK_INFO (256 × 4 B), the window table (64 sets × 2 ways × 8 B),
                   the harness block `hb` (256 B, below)
-         ...                             free, then the C stack: the largest block the
-                                         Memory Manager has, up to 20 KB (below; under
-                                         a2min, $6200-$B1FF), S from its top, checked at
-                                         its floor + 1 KB
-  $BC00  the entry stack                 a2min's: 1 KB, where omf2bin's stub starts S
-                                         ($BFFF); the VM moves to its own block at once
+
+further code       ORCA/C `segment "prims";` etc., twelve, each a block of its own inside
+segments           one bank (a2min's first fit packs them with the main segment into
+                   $02-$06): core, prims, derivation, float, json, regex, toml, hashes,
+                   gsos, front, compile, print
+
+bank 0
+  $0300  page 3: never written           on the IIgs it is GS/OS's and ProDOS 8's, and
+                                         a2min ends a VM run that writes it
+  ...    GS/OS's, but for what it leaves free to the program; a2min leaves one run at
+         the top -- the launch's direct page and stack, then A2MIN_BANK0_FREE bytes:
+         the direct page and stack       4 KB (a2min: $6000-$6FFF), where the VM starts
+         the C stack                     the largest block bank 0 has, up to 20 KB
+                                         (a2min: $7000-$BFFF), S from its top, checked
+                                         at its floor + 1 KB (below)
   $C000  never used: slot I/O (the VM reaches the card at $E0C0nX), then
          language-card RAM/ROM
-
-bank 4+ further code segments        ORCA/C `segment "prims";` etc., placed by omf2bin:
-                                     `core` (run.c) in bank 4, `prims` in 6, `float`,
-                                     `json`, `regex` in 8, `toml`, `hashes`, `gsos` in 9
 
 the regions: a bank each, granted by the Memory Manager (memory.c regions_init),
 their bases in the harness block's +$70 in this order
@@ -65,7 +70,7 @@ their bases in the harness block's +$70 in this order
 **The regions** are nine banks of 64 KB, each asked of the Memory Manager as
 one block that may not cross a bank -- so bank-aligned -- locked and fixed
 (`regions_init`, before anything else runs). The VM assumes no bank: a2min's
-first fit puts them in `$02 $03 $05 $07 $0C-$10` around the code, and
+first fit puts them in `$07-$0F`, after the code, and
 `A2MIN_MM_TOP=1` in `$77-$7F` (`just a2min-gs regions-top`), with the same
 answers. A machine without nine free banks gets a message and GS/OS's Quit:
 `a2nix: the VM needs 9 banks of 64 KB, and the Memory Manager refused the
@@ -126,7 +131,7 @@ Bank 0's 40 KB were never going to hold the parser and the store layers, so
 code lives in load segments from the start: the primop files are `segment "prims"`
 (`derivation.c` its own `segment "derivation"` since 2026-11-04, when the two
 filled bank 6 to 65,456 bytes of 65,536; a segment has to fit in one bank, and
-omf2bin places each where it fits),
+the Loader places each where it fits),
 and since 2026-10-27 `run.c` is `segment "core"` -- 10 KB out of bank 0, at no
 cost in cycles (ORCA/C calls everything with `JSL` and reaches globals through
 the data bank, wherever the code is: measured, every benchmark to the cycle).
@@ -137,9 +142,14 @@ and the runtime routines ORCA/C links: `c-lint` refuses a VM source other than
 `main.c` with a function outside a `segment` (`scripts/hostlint/segments.py`),
 and `scripts/bank-gate.py` keeps a ledger of every bank-0 symbol and its size
 in `target/vm/bank0.txt`, so the commit that grows bank 0 says which symbol
-did. `omf2bin` refuses a bank-0 segment past `$C000` rather than
-letting code land on the I/O page — the first time it did, the program ran as
-far as `$C0CF` and read the card's registers as instructions.
+did. (`omf2bin` refused a bank-0 segment past `$C000` rather than letting code
+land on the I/O page — the first time it did, the program ran as far as
+`$C0CF` and read the card's registers as instructions.) Since plan 2 that is
+**the main segment**: the same code, globals and routines, wherever GS/OS
+puts them, and bank-gate holds its size, its routines and its ledger the same
+way, and the load file to code and the main segment only (the rules are
+the script's docstring). It is no longer in bank 0, which leaves the C stack
+all bank 0 has.
 
 Two consequences, both recorded in HEAP.md:
 
@@ -219,7 +229,7 @@ two checks (a2min, from each check's S to the lowest S before the next):
 | everything else | under 560 | |
 
 (The frame sizes are read from each function's prologue, `TSC SEC SBC #n
-TCS`, in `cvm.bin`.) So `stack_min` is the floor and 1 KB: a margin over the
+TCS`, in the VM's code.) So `stack_min` is the floor and 1 KB: a margin over the
 682 bytes of the deepest ordinary path. The paths through `float.c` and `toml.c`,
 which have no VM in them and so no checks, call `stack_need(n)` first, at
 each of their five VM-side entries: `FLOAT_STACK` (1,600) and `TOML_STACK`
@@ -262,10 +272,10 @@ into its block, it lowers S to leave n bytes over the floor. (Stepping the
 block itself, `A2MIN_BANK0_FREE`, cannot: the VM refuses a block under 8 KB,
 and most of these programs go 2 KB deep.) Every run must give the answer or
 `E_NOMEM`. A VM built with the old 256-byte margin must fail it, and does.
-`scripts/bank-gate.py` holds a2min's three sizes to `vm.h`'s, and bank 0's
-end low enough that a2min's bank 0 -- one free run after the program,
-`A2MIN_BANK0_FREE` bytes (default `STACK_WANT`), under the 1 KB entry stack
-the stub starts at `$BFFF` -- holds the whole stack.
+`scripts/bank-gate.py` holds a2min's three sizes to `vm.h`'s. (Until Task 7
+it also held bank 0's end low enough for the whole stack under the program;
+the program is no longer in bank 0. a2min's launch leaves the direct page and
+stack, then `A2MIN_BANK0_FREE` bytes, default `STACK_WANT`.)
 
 ### Speed (D29)
 
@@ -466,7 +476,7 @@ target/vm/c/
   vm.h        object structs, tags, error codes, the register globals, RSTACK API
   opcodes.h   OP_* / PRIM_* — the same table as the generator's opcodes.rs
               (checks.nbc-opcodes diffs both against BYTECODE.md)
-  main.c      entry (first in the link: omf2bin takes the first code segment's
+  main.c      entry (first in the link: the Loader takes the first code segment's
               entry), the loader, result reporting, DIAG
   run.c       run(): dispatch, environments, calls, thunks, FORCE, catch frames
               -- segment "core", bank 4
@@ -501,9 +511,9 @@ target/vm/c/
               (GSOS.md) -- segment "gsos", in bank 9 after hashes
 ```
 
-`core` is in bank 4, `prims` fills bank 6, `float`, `json` and `regex` are in
-bank 8, and `toml`, `hashes` and `gsos` in bank 9 (omf2bin still skips banks 5
-and 7, where the window ring and the scratch bank were before plan 2).
+Each is a segment of the load file, placed by the Loader where the Memory
+Manager grants it (until plan 2's Task 7, omf2bin put `core` in bank 4,
+`prims` in 6, and so on, skipping banks 5 and 7).
 
 `target/vm/c/SOURCES` is the one list of sources, in link order: the flake's
 `mkOrcaBinary`, `just cvm` and every script that builds the VM read it. Each
@@ -523,14 +533,16 @@ each disproved by a slow experiment (DECISIONS.md D19):
   stopped by the cycle budget, which is the one run worth measuring. Every
   counter is on a cold path, so none of them is in the dispatch loop.
 - **A PC-page profiler** (`A2MIN_PROFILE=1`): instructions per 256-byte page of
-  bank 0, top pages printed. On its own a page was the finest honest unit, and
+  the main segment's bank (bank 0's before plan 2), top pages printed. On its
+  own a page was the finest honest unit, and
   it was not fine enough: "49% at the tail of bank 0" turned out to be four
   ORCA runtime helpers sharing one page.
-- **A function profiler** (`A2MIN_PROFILE=1 A2MIN_SYMBOLS=target/build/cvm.map`):
+- **A function profiler** (`A2MIN_PROFILE=1 A2MIN_SYMBOLS=target/build/cvm.sym`):
   cycles per function, and calls into each function by caller, read from the
   JSL return address. `orcalink` always passes the linker `+S`, which does not
-  change the load file (checked byte for byte), and `orcabuild` has `omf2bin
-  --syms` turn that table into `ADDRESS NAME` lines next to the `.bin`. Its
+  change the load file (checked byte for byte); `orcabuild -o X.omf` keeps that
+  table as `X.sym`, and a2min places it by the segments' bases as its Loader
+  placed them (`omf::symbols`; a `.bin`'s `.map` is `ADDRESS NAME` lines). Its
   first run named `~LSHR4`, ORCA/C's 32-bit shift, at 28% of foldlStrict
   (STATUS.md item 4e).
 - **A bus log** (`A2MIN_BUSLOG=1`): DATA-port bytes read per card address,
@@ -572,7 +584,8 @@ code for no measurable speed, so it stayed a function.
 
 The assembly VM's tests became the C VM's tests, unchanged:
 
-- `a2min --run-nbc <cvm.bin> <fixture.nbc>` (and `--run-nbc-gc-stress`) loads
+- `a2min --run-nbc <cvm.omf> <fixture.nbc>` (and `--run-nbc-gc-stress`; a flat
+  `cvm.bin` before plan 2's Task 7) launches the VM and loads
   the image into the image region at the VM's `WDM $A2` and, on an error, prints the DIAG block `main.c` writes
   (pc, the stack depths, `nfree`) and the top of the value stack.
 - `scripts/scoreboard.py` runs the corpus and the fixtures;

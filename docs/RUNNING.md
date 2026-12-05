@@ -23,10 +23,16 @@ prints each one itself (M3 in simulation, [COMPILER.md](COMPILER.md) "Stage 4").
 just m2
 ```
 
-`sim/a2min.cpp` is 1 MB of RAM, a slot decoder, and a 65816 interpreter (emulation
+`sim/a2min.cpp` is 16 MB of RAM, a slot decoder, and a 65816 interpreter (emulation
 and native mode) wired directly to the Verilated card. It executes the **same binary** against the **same
 RTL** as the other routes, with no ROM and no copyrighted material — so it runs in
 `nix flake check` on any machine.
+
+For the VM that binary is `cvm.omf`, the GS/OS application the IIgs runs (plan
+2, D34): a2min launches it as GS/OS does -- the Loader orcarun has, a Memory
+Manager, the GS/OS calls the VM makes, `DBR` `$00` at entry, `Quit` to end
+(GSOS.md) -- so every gate runs the file MAME's disk carries. The M2 demo
+below is a bare-metal program, loaded flat at `$2000`.
 
 It exists because `apple2gs` will not start without all four of its ROMs, one of which
 is only the character-generator font (`region="gfx1"`) that a headless run never

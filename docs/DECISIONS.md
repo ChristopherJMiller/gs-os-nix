@@ -862,3 +862,50 @@ choice, "tens of cycles a character" for a C lexer, was wrong: the first
 port measures ~540 cycles a byte, a few calls a byte -- a 2 KB file in under
 half a second at 2.8 MHz, still ~40x what a Nix call a character would
 cost, and with a byte loop to gain when speed matters.)
+
+## D34 — The VM is a GS/OS application: memory from the Memory Manager, one binary on a2min and MAME
+
+**Decided 2026-12-03 by Chris**, approving the emulated IIgs's design
+(`docs/superpowers/specs/2026-12-03-emulated-iigs-design.md`) and its
+approach A over a VM that keeps its fixed banks under a loader of its own.
+The VM is one GS/OS load file, `cvm.omf`: GS/OS's Loader puts its segments
+where the Memory Manager grants them, and at start the VM asks the Memory
+Manager for everything else -- nine banks of 64 KB for its regions, and a
+bank-0 block for its C stack -- and keeps where they landed. It ends with
+GS/OS's `Quit`. a2min runs **the same file**: it launches it as GS/OS does,
+with orcarun's Loader and Memory Manager (shared code, `sim/omf_load.h` and
+`sim/gsos_mem.h`), so every gate -- the scoreboard, every stress mode, the
+mutation runs, the REPL session, the front end's diffs, `just bench` --
+speaks for what MAME runs. Apple's IIgs ROM, which MAME needs and nothing
+may ship, is a `requireFile` pinned by its hash: its owner adds a copy to
+the store once, and nothing that needs it is in `nix flake check` (D13).
+
+The calls plan 2 made where the spec left them open
+(`docs/superpowers/plans/2026-12-04-emulated-iigs-2-vm-as-gsos-app.md`):
+
+1. **Regions by `NewHandle` at start**, not Loader-placed segments: the tags
+   are globals either way (ORCA/C shifts a 32-bit address with a call), and
+   a segment the Loader cannot place stops the launch with a system error
+   where a `NewHandle` refusal lets the VM say what it needs. Building
+   pointers by halves (`PTR_SET`) paid for the globals: -1.01% on bench.
+2. **The harness block** is a 256-byte global in `main.c`, page 3's layout,
+   found by its signature `A2NIXHB1`; its defaults are what a machine with
+   no a2min needs.
+3. **a2min's hook is `WDM $A2`**, a no-op on a 65816: there a2min puts the
+   `.nbc` image or the source into the regions the VM was given.
+4. **The card is found through `$C02D`**, the slots set to Your Card; only
+   those slots' ID registers are read, and the card is reached at
+   `$E0C0nX`, whatever the data bank (+0.21%: a cycle a card access).
+5. **The C stack is the largest page-aligned bank-0 block up to 20 KB, at
+   least 8 KB**; under 8 KB the VM says how much it found and quits.
+6. **a2min launches a program as GS/OS does**, with `DBR` `$00`: the VM sets
+   its own (`PHK PLB`) before it reads a global. Returning from the entry
+   instead of calling `Quit` is refused.
+7. **a2min's tripwire is ownership**: a write only to the loaded program, a
+   block the Memory Manager granted, or page 1.
+8. **On MAME the VM boots from a second disk**, `/A2NIX`, launched from the
+   release's `System.Disk` (plan 2's Task 9).
+
+What it cost, measured: bench went from 208,792,140 cycles to 207,244,149
+(-0.74%) across the regions, the stack, the card and the launch; the main
+segment -- bank 0's, until the launch -- is 16,437 bytes.

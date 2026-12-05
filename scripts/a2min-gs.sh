@@ -83,9 +83,13 @@ case_regions-top() {
     fixture eval-okay-mature-collection A2MIN_MM_TOP=1 || return 1
     grep -qE '^  regions: \$7[0-9A-F]' "$WORK/out" || { grep regions "$WORK/out"; return 1; }
 }
+# A machine short of banks (Review Focus 2): with 8, the Loader places the
+# VM's code (13 segments, ~262 KB, in banks $02-$06) and three regions fit;
+# the VM says what it needs and quits. (With fewer than the code needs, the
+# launch itself fails, on a IIgs as GS/OS's Loader error: the VM never runs.)
 case_nomem() {
     "$NBC" tests/fixtures/eval-okay-int-compare.nix -o "$WORK/nomem.nbc" || return 1
-    A2MIN_RAM_BANKS=4 "$A2MIN" --run-nbc "$VM" "$WORK/nomem.nbc" > "$WORK/out" 2>&1
+    A2MIN_RAM_BANKS=8 "$A2MIN" --run-nbc "$VM" "$WORK/nomem.nbc" > "$WORK/out" 2>&1
     local rc=$?
     tr '\r' '\n' < "$WORK/out" > "$WORK/lines"
     [ $rc -eq 1 ] && grep -qE '^a2nix: the VM needs 9 banks of 64 KB, and the Memory Manager refused the [1-9](st|nd|rd|th) \(error \$0201\)$' "$WORK/lines" ||
