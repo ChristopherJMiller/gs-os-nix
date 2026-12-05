@@ -94,7 +94,16 @@ constexpr uint32_t HB_RESULT = 0x00, HB_DIAG = 0x10, HB_STAT = 0x20,      // RES
 constexpr char HB_SIGNATURE[] = "A2NIXHB1";
 constexpr uint32_t HB_REGION = 0x70, HB_STACK_LO = 0xB0, HB_STACK_HI = 0xB2;
 
+// The card's slot, set to Your Card in the Control Panel (and $C02D); every
+// other slot is set to its built-in port. A2MIN_NO_CARD=1 leaves the slot set
+// to Your Card and empty: its registers read $00, so the VM finds no card.
 int card_slot = 4;
+bool card_absent = false;
+// Armed for the VM's runs (Task 5): a read or write of a slot's registers
+// that is not set to Your Card ends the run -- on the IIgs it is the built-in
+// port's (slot 6's disk, slot 7's AppleTalk), never the card's. Off for the
+// bare-metal demos (storepath_demo, nursery_bench), which scan slots 7-1.
+bool your_card_only = false;
 // A2MIN_CARD_REFUSE=<verb>: the card answers that verb E_BADVERB, as a card
 // built before it would -- a2min hands it $FF, a verb no card has, instead.
 int refuse_verb = -1;
@@ -160,11 +169,12 @@ void advance(int n) {
 // What GS/OS gives an application on an 8 MB IIgs, as plan 2's VM asks for it:
 // bank 0 from $0800 to $BFFF less what is loaded there, and banks $02-$7F.
 // Bank 1 is kept out, as the IIgs keeps it (it shadows the screens); banks
-// $E0-$E1 are the system's, and $E0 holds the handle records.
+// $E0-$E1 are the system's, and $E0 holds the handle records -- under
+// its I/O page at $E0C000.
 // A2MIN_RAM_BANKS=n ends the pool at bank n + 1: a smaller machine.
 constexpr uint32_t MM_BANK0_LO = 0x000800, MM_BANK0_HI = 0x00C000;
 constexpr uint32_t MM_GEN_LO = 0x020000, MM_GEN_HI = 0x800000;
-constexpr uint32_t MM_HANDLES = 0xE00000, MM_HANDLES_END = 0xE10000;
+constexpr uint32_t MM_HANDLES = 0xE00000, MM_HANDLES_END = 0xE0C000;
 constexpr uint16_t APP_UID = 0x1002;      // the application's user ID, as orcarun's
 constexpr uint16_t SYS_UID = 0x3001;      // GS/OS's own: what it holds of bank 0 (A2MIN_BANK0_FREE)
 // The C VM's stack sizes (target/vm/c/vm.h; scripts/bank-gate.py holds them
@@ -207,9 +217,14 @@ void own_change(const gsmem::Block &b, bool granted) {
 }
 [[noreturn]] void own_fault(uint32_t a);
 
-// --- Slot I/O (bank 0 only) --------------------------------------------------------
-bool is_slot_io(uint32_t a) { return a >= 0xC080 && a <= 0xC0FF; }
+// --- Slot I/O ---------------------------------------------------------------------
+// The I/O page is in banks $00, $01, $E0 and $E1: the VM reaches the card at
+// $E0C0nX, by long address, whatever its data bank (Task 5).
+bool io_bank(uint32_t a) { const uint32_t b = a >> 16; return b == 0x00 || b == 0x01 || b == 0xE0 || b == 0xE1; }
+bool is_slot_io(uint32_t a) { return io_bank(a) && (a & 0xFFFF) >= 0xC080 && (a & 0xFFFF) <= 0xC0FF; }
+bool is_slot_reg(uint32_t a) { return io_bank(a) && (a & 0xFFFF) == 0xC02D; }
 int  slot_of(uint32_t a) { return static_cast<int>((a & 0xF0) >> 4) - 8; }
+[[noreturn]] void not_your_card(const char *how, uint32_t a);
 
 // A2MIN_BUSLOG=1: which card addresses the CPU reads through the DATA port,
 // how often, and how many bytes -- watched from the bus, so it needs nothing
@@ -277,9 +292,11 @@ extern bool sp_armed;
 uint8_t rd8(uint32_t a) {
     a &= 0xFFFFFF;
     if (is_slot_io(a)) {
-        if (slot_of(a) == card_slot) return card_read(a & 0x0F);
+        if (slot_of(a) == card_slot) return card_absent ? 0x00 : card_read(a & 0x0F);
+        if (your_card_only) not_your_card("a read of", a);
         return 0x00;                      // empty slot: the scan must see nothing
     }
+    if (is_slot_reg(a)) return static_cast<uint8_t>(card_slot > 0 ? 1u << card_slot : 0);
     if (a >= RAM_BYTES) die("read outside modelled RAM", a);
     return ram[a];
 }
@@ -287,9 +304,11 @@ uint8_t rd8(uint32_t a) {
 void wr8(uint32_t a, uint8_t v) {
     a &= 0xFFFFFF;
     if (is_slot_io(a)) {
-        if (slot_of(a) == card_slot) card_write(a & 0x0F, v);
+        if (slot_of(a) == card_slot) { if (!card_absent) card_write(a & 0x0F, v); }
+        else if (your_card_only) not_your_card("a write to", a);
         return;
     }
+    if (is_slot_reg(a)) die("a write to the slot register $C02D", a);
     if (a >= RAM_BYTES) die("write outside modelled RAM", a);
     if (sp_armed && a >= 0x0300 && a < 0x0400) page3_write(a);   // the harness block is the VM's own
     if (sp_armed && a < sp_floor &&
@@ -354,6 +373,13 @@ void stack_overflow(const char *how, uint32_t a) {
 void page3_write(uint32_t a) {
     std::printf("error: a write to $%04X, page 3, which no VM run touches, at pc $%06X\n",
                 static_cast<unsigned>(a), cpu.pcaddr());
+    std::fflush(stdout);
+    std::exit(3);
+}
+
+void not_your_card(const char *how, uint32_t a) {
+    std::printf("error: %s slot %d's registers, which is not set to Your Card, at $%06X, pc $%06X\n",
+                how, slot_of(a), static_cast<unsigned>(a), cpu.pcaddr());
     std::fflush(stdout);
     std::exit(3);
 }
@@ -1016,6 +1042,7 @@ void wdm_hook(uint8_t sig, uint32_t at) {
 int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (!load_image(vm_path) || !find_harness(vm_path)) return 2;
     own_on = true;                              // the VM writes only what it was given (plan 2)
+    your_card_only = true;                      // and reaches only the card's slot (Task 5)
     // Every flag, so the block's own defaults (the REPL, GS/OS, printing: what
     // the IIgs runs with, where nobody sets them) never leak into a run.
     for (uint32_t i = HB_GC_STRESS; i < HB_FLAGS_END; ++i) ram[hb_base + i] = 0;
@@ -1035,12 +1062,13 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     ram[hb_base + HB_GC_STRESS] = gc_stress ? static_cast<uint8_t>(period) : 0;
     // A2MIN_VERB_MASK makes the VM refuse card verbs and do them on the CPU
     // instead (vm.h VERB_*), which is how checks.verb-economics prices a verb on
-    // a real program; A2MIN_NO_CARD hides the card altogether, so card_find()
+    // a real program; A2MIN_NO_CARD empties the card's slot (still set to Your
+    // Card, its registers reading $00), so card_find()
     // comes up empty and promotion falls back to an in-RAM collection.
     if (const char *m = std::getenv("A2MIN_VERB_MASK"))
         ram[hb_base + HB_VERB_MASK] = static_cast<uint8_t>(std::strtoul(m, nullptr, 0));
     if (const char *n = std::getenv("A2MIN_NO_CARD"))
-        if (n[0] == '1') card_slot = -1;        // no slot decodes, so the scan finds nothing
+        if (n[0] == '1') card_absent = true;    // the slot is Your Card's, and empty
     if (const char *r = std::getenv("A2MIN_CARD_REFUSE"); r && *r)
         refuse_verb = static_cast<int>(std::strtoul(r, nullptr, 0));
     // A2MIN_RSET_LIMIT shrinks the VM's remembered set (vm.h RSET_LIMIT_ADDR) so

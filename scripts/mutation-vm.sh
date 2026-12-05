@@ -1152,6 +1152,13 @@ mutate "stack: the search keeps its first fit" memory.c \
 mutate "stack: S never moved to the block" main.c \
        '/^    asm {$/,/^    }$/ s/^        tcs$/        nop/'
 
+# The card's slot (card.c card_find; plan 2, Task 5): only a slot set to Your
+# Card in $C02D is read; a2min ends a VM run that reads any other.
+mutate "slots: the scan ignores \$C02D" card.c \
+       's/^        if ((yours \& bit) \&\& cr8(REG_CTRL) == CARD_ID) {$/        if (cr8(REG_CTRL) == CARD_ID) {/'
+mutate "slots: each slot tested against its neighbour's bit" card.c \
+       's/^    for (slot_x = 0x70, bit = 0x80; /    for (slot_x = 0x70, bit = 0x40; /'
+
 # The printer (print.c, COMPILER.md "Stage 4"): A2MIN_PRINT=1 holds what the VM
 # prints to what a2min prints, in every mode; eval-okay-print-rules shows each
 # rule in its answer.

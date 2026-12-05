@@ -1,6 +1,7 @@
 /* card.c -- the VM's driver for the a2nix card (CARD-ISA.md).
  *
- * The registers are 8-bit ports at $C0nX with X = slot * $10, so every access
+ * The registers are 8-bit ports at $E0C0nX (n = 8 + the slot; X = slot * $10,
+ * reached by long address whatever the data bank), so every access
  * narrows the accumulator around it: a 16-bit store to a port would write the
  * next register too. The byte loops that move objects across the bus are the
  * only assembly; the verbs are C over two accessors.
@@ -54,7 +55,7 @@ static uint16_t cr8(uint16_t off)
         adc slot_x
         tax
         sep #0x20
-        lda 0xC080,x
+        lda >0xE0C080,x
         sta r
         rep #0x20
     }
@@ -71,7 +72,7 @@ static void cw8(uint16_t off, uint16_t v)
         tax
         sep #0x20
         lda v
-        sta 0xC080,x
+        sta >0xE0C080,x
         rep #0x20
     }
 }
@@ -79,12 +80,23 @@ static void cw8(uint16_t off, uint16_t v)
 /* The bytes in a heap half, as the card reports them (vm.h); set by card_find */
 uint32_t card_half;
 
-/* Find the card: ID $A2 at $C0n1, slot 7 down to 1. slot_x = 0 if none. Once
- * found, ask it how big its heap's halves are. */
+/* Find the card: in each slot set to Your Card -- bit n of $C02D, as the
+ * Control Panel sets it -- slot 7 down to 1, ID $A2 at $E0C0n1 (n = 8 + slot).
+ * A slot set to its built-in port is never read: there $C0n1 is the port's
+ * (slot 6's disk, slot 7's AppleTalk). slot_x = 0 if none. Once found, ask
+ * the card how big its heap's halves are. Every register is reached by long
+ * address, $E0C0nX, so the data bank can be anything (plan 2). */
 void card_find(void)
 {
-    for (slot_x = 0x70; slot_x != 0; slot_x -= 0x10)
-        if (cr8(REG_CTRL) == CARD_ID) {
+    uint16_t yours = 0, bit;
+    asm {
+        sep #0x20
+        lda >0xE0C02D
+        sta yours
+        rep #0x20
+    }
+    for (slot_x = 0x70, bit = 0x80; slot_x != 0; slot_x -= 0x10, bit >>= 1)
+        if ((yours & bit) && cr8(REG_CTRL) == CARD_ID) {
             card_half = card_geometry();
             return;
         }
@@ -111,15 +123,15 @@ static void set_a0(uint32_t ad)
         ldx slot_x
         sep #0x20
         lda #0
-        sta 0xC082,x
+        sta >0xE0C082,x
         lda ad
-        sta 0xC083,x
+        sta >0xE0C083,x
         lda ad+1
-        sta 0xC083,x
+        sta >0xE0C083,x
         lda ad+2
-        sta 0xC083,x
+        sta >0xE0C083,x
         lda ad+3
-        sta 0xC083,x
+        sta >0xE0C083,x
         rep #0x20
     }
 }
@@ -147,7 +159,7 @@ static void burst_out(const uint8_t *src, uint16_t n)
     lp: cpy n
         beq done
         lda [src],y
-        sta 0xC084,x
+        sta >0xE0C084,x
         iny
         bra lp
     done: rep #0x20
@@ -163,7 +175,7 @@ static void burst_in(uint8_t *dst, uint16_t n)
         sep #0x20
     lp: cpy n
         beq done
-        lda 0xC084,x
+        lda >0xE0C084,x
         sta [dst],y
         iny
         bra lp
@@ -184,7 +196,7 @@ static void pport_out(const uint8_t *src, uint16_t n)
     lp: cpy n
         beq done
         lda [src],y
-        sta 0xC087,x
+        sta >0xE0C087,x
         iny
         bra lp
     done: rep #0x20
@@ -199,7 +211,7 @@ static void pport_in(uint8_t *dst, uint16_t n)
         sep #0x20
     lp: cpy n
         beq done
-        lda 0xC087,x
+        lda >0xE0C087,x
         sta [dst],y
         iny
         bra lp

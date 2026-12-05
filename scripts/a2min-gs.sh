@@ -119,7 +119,18 @@ case_stack-least() {
         { show $rc; return 1; }
 }
 
-ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least)
+# The card is found by its slot's Your Card setting ($C02D), as the IIgs's
+# Control Panel sets it, and reached at $E0C0nX (Task 5): SHA-256 on the card
+# in slot 4, with a2min ending any access to a slot not set to Your Card. A
+# found card is tens of thousands of accesses here; looking for one, a few.
+case_slots() {
+    fixture eval-okay-hashstring-algos || return 1
+    local n
+    n=$(sed -n 's/^a2min --run-nbc .* \([0-9]*\) slot accesses$/\1/p' "$WORK/out")
+    [ "${n:-0}" -ge 1000 ] || { echo "  the card was not used: ${n:-no} slot accesses"; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do

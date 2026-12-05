@@ -35,7 +35,8 @@ bank 0
                                          its floor + 1 KB
   $BC00  the entry stack                 a2min's: 1 KB, where omf2bin's stub starts S
                                          ($BFFF); the VM moves to its own block at once
-  $C000  never used: slot I/O, the card at $C0nX, then language-card RAM/ROM
+  $C000  never used: slot I/O (the VM reaches the card at $E0C0nX), then
+         language-card RAM/ROM
 
 bank 4+ further code segments        ORCA/C `segment "prims";` etc., placed by omf2bin:
                                      `core` (run.c) in bank 4, `prims` in 6, `float`,
@@ -74,6 +75,23 @@ lowering's arena (lower.c) is the nursery's bank and then the stage's,
 which are idle while a file is lowered; it starts the second bank afresh
 rather than running off the first, since the two need not be neighbours
 (`arena`).
+
+**The card** is found where the IIgs's Control Panel says a card is: in a
+slot set to Your Card, bit n of `$C02D` (`card_find`, card.c, Task 5). The
+VM reads that once, then the ID (`$A2`) at `$E0C0n1` of each such slot, 7
+down to 1; a slot set to its built-in port (slot 6's disk, slot 7's
+AppleTalk) is never read, since there `$C0n1` is the port's. Every register
+is reached by long address, `$E0C0nX`, with `LDA long,X` and `STA long,X`:
+the I/O page is in banks `$00`, `$01`, `$E0` and `$E1`, and only `$E0`'s
+does not depend on the data bank. a2min decodes all four, answers `$C02D`
+with the card's slot (also under `A2MIN_NO_CARD`, where that slot is empty
+and reads `$00`), and ends a VM run that touches a slot not set to Your
+Card: `error: a read of slot 7's registers, which is not set to Your Card`
+(`just a2min-gs slots`). The cost: a cycle a card access, as a2min counts
+`LDA long,X` against `LDA abs,X` -- +0.21% over the six benchmarks
+(207,244,269 cycles), each benchmark's change its bus accesses less the ~192
+cycles `card_find` saves by skipping slots 7-5; with Tasks 3 and 4, -0.74%
+against 208,792,140.
 
 **The harness block** (`hb`, main.c; vm.h `struct harness`) is what a2min and
 the VM say to each other: 256 bytes of the VM's own globals, at the offsets

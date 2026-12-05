@@ -6,6 +6,13 @@ must be changed together, and `tb/test_isa.py` asserts the register map matches.
 Slot `n` decodes at `$C0(n+8)0`–`$C0(n+8)F` (slot 4 → `$C0C0`, slot 5 → `$C0D0`, …),
 plus the 2 KB shared expansion window `$C800–$CFFF` arbitrated via `take_c800`.
 
+On the IIgs the card's slot must be set to **Your Card** in the Control Panel
+(bit `n` of `$C02D`); set to its built-in port, the slot's `$C0nX` is the
+port's and the card is never addressed. Software finds the card by reading
+`$C02D`, then `ID` in each slot whose bit is set, 7 down to 1. The VM reaches
+the registers at `$E0C0nX` by long address, so its data bank need not be 0
+(VM.md "The card").
+
 No slot ROM at `$CnXX` before L7. The card is not a boot device, so software drives
 `$C0nX` directly. This deliberately avoids reimplementing storage-card firmware.
 
