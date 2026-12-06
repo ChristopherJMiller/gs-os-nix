@@ -178,7 +178,18 @@ case_verbs() {
         { echo "  with no card: $(grep '^verbs' "$WORK/out" || echo 'no verbs line')"; return 1; }
 }
 
-ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots app app-fault app-return verbs)
+# An empty slot set to Your Card reads the floating bus, and a '"' under the
+# video scanner reads $A2, the card's ID (docs/EMULATOR.md, 2026-12-05):
+# A2MIN_FLOAT_SLOT=7 makes slot 7 that slot, every read $A2 -- the IIgs's
+# factory setting has slot 7 Your Card. The VM must pass it over for the card
+# in slot 4, which must then do the hashing.
+case_floating() {
+    fixture eval-okay-hashstring-algos A2MIN_FLOAT_SLOT=7 || return 1
+    grep -qE '^verbs: .*HASH_INIT [0-9]+' "$WORK/out" ||
+        { echo "  the card in slot 4 did not hash: $(grep '^verbs' "$WORK/out" || echo 'no verbs line')"; return 1; }
+}
+
+ALL=(page3 mm mm-fault regions regions-top nomem arena stack stack-least slots app app-fault app-return verbs floating)
 [ $# -gt 0 ] && ALL=("$@")
 fail=0
 for c in "${ALL[@]}"; do

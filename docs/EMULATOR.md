@@ -281,7 +281,7 @@ lines answer as the host does: arithmetic, strings, sets, `let`, `map`,
 `toJSON`, `tryEval`, SHA-256 on the card, a derivation's `outPath`, a file
 read through GS/OS from `/A2NIX/Data`, a recursion 200 deep, a 3,000-element
 `genList` that collects and promotes to the card (7 collections, 122 KB
-promoted, 194,058 card accesses on a2min), an 84-character line whose
+promoted, 194,068 card accesses on a2min), an 84-character line whose
 answer wraps, a line typed past column 80 and erased back across the wrap
 with four Deletes (GS/OS's console driver takes a backspace at column 0 to
 column 79 of the row above, so the screen and the VM's line agree), and
@@ -318,7 +318,7 @@ in a copy of the `.exp` fails the run, naming its line.
   process, ~0.1 s of wall time at MAME's ~12x -- so the short lines (a2min:
   0.24 to 0.5 s) all read about 1.2 and say nothing about speed.
 - **The `$Cxxx` slowdown** is not resolved by this: the genList line's
-  194,058 card accesses are ~1% of its time at a2min's 1.024 MHz stretch,
+  194,068 card accesses are ~1% of its time at a2min's 1.024 MHz stretch,
   under what a 2% agreement can see. MAME's own slot timing against
   a2min's stays open (below).
 - **As deep on MAME as on a2min**: `eval-okay-deep-nesting`'s non-tail
@@ -371,18 +371,19 @@ the session twice, once with the card and once with none.
 - **With the card, every line's work is a2min's.** Each line's verbs on MAME
   equal a2min's for the same line, and the raw accesses agree too, on all
   seventeen lines -- the `STATUS` polls included, which the design expected
-  to differ and only shows. A line with no work still makes 8 accesses: the
-  VM finding the card (`GEOMETRY`, once a line, as `vm_once` starts afresh).
+  to differ and only shows. A line with no work still makes 18 accesses: the
+  VM finding the card (its `ID`, the `LEN` echo, "Finding the card on MAME"
+  below, and `GEOMETRY`, once a line, as `vm_once` starts afresh).
 
   | Line | Card's work (MAME = a2min) | Accesses |
   |---|---|---:|
-  | `1 + 2 * 3` | `GEOMETRY 1, ALU64 1` | 39 |
-  | `builtins.map (x: x * 2) [ 1 2 3 ]` | `GEOMETRY 1, ALU64 3` | 101 |
-  | `hashString "sha256" "abc"` | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 49 |
-  | a derivation's `outPath` | `GEOMETRY 1`, four each of `HASH_INIT`, `HASH_PUSH`, `HASH_FINAL` | 669 |
-  | `genList` of 3,000 | `GEOMETRY 1, RESERVE 7` | 194,058 |
-  | a hash of 4 KB (new) | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 4,397 |
-  | 300 lookups in a 300-name set promoted to the card (new) | `GEOMETRY 1, RESERVE 12, LOOKUP 300` | 276,732 |
+  | `1 + 2 * 3` | `GEOMETRY 1, ALU64 1` | 49 |
+  | `builtins.map (x: x * 2) [ 1 2 3 ]` | `GEOMETRY 1, ALU64 3` | 111 |
+  | `hashString "sha256" "abc"` | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 59 |
+  | a derivation's `outPath` | `GEOMETRY 1`, four each of `HASH_INIT`, `HASH_PUSH`, `HASH_FINAL` | 679 |
+  | `genList` of 3,000 | `GEOMETRY 1, RESERVE 7` | 194,068 |
+  | a hash of 4 KB (new) | `GEOMETRY 1, HASH_INIT 1, HASH_PUSH 1, HASH_FINAL 1` | 4,407 |
+  | 300 lookups in a 300-name set promoted to the card (new) | `GEOMETRY 1, RESERVE 12, LOOKUP 300` | 276,742 |
 
   The session must have had the card do each of `GEOMETRY`, `HASH_INIT`,
   `HASH_PUSH`, `HASH_FINAL`, `ALU64`, `RESERVE` and `LOOKUP`. It never has
@@ -407,7 +408,7 @@ the session twice, once with the card and once with none.
   | the short lines, `ALU64` or none | ~1.2 | ~1.2 |
 
   The hash is the card's clearest win: with no card the line takes 43
-  million cycles more (46,476,589 against 3,440,990), ~10,500 a byte of
+  million cycles more (46,476,589 against 3,442,063), ~10,500 a byte of
   `sha256.c` -- three times CARD-ISA.md's ~3,125 for software SHA-256, and
   ~250 bytes a second at 2.8 MHz, a megabyte in about an hour. The
   heap is the other: two lines answer only with it. `LOOKUP` saves 5% of
@@ -416,4 +417,41 @@ the session twice, once with the card and once with none.
   slot bus: a line that collects copies its survivors to the card. The
   same 300 lookups on a set still young -- not in the session, measured on
   a2min -- take 55,789,282 cycles with the card and 47,693,235 with none,
-  17% slower with it; their survivors would have fit the nursery.
+  17% slower with it; their survivors would have fit the nursery. (These
+  a2min figures with the card were measured before the `LEN` echo, which
+  adds 1,073 cycles to each.)
+
+### Finding the card on MAME (2026-12-05)
+
+The full session's first run after the line-by-line checks went in failed
+on line 11, `f 200`, with the card in slot 4: `error: E_NOCARD`, and the
+harness counted no access to slot 4 on that line -- the VM had not used the
+card at all. MAME and the card were right; the VM's way of finding the card
+was not:
+
+- **Slot 7 answered for it.** With the card, `$C02D` is `$90`: slot 4, and
+  slot 7, which is Your Card out of the box and empty. The VM tried slot 7
+  first, and took any slot whose `ID` read `$A2` for the card.
+- **An empty slot reads the floating bus**: on the IIgs, and in MAME
+  (`apple2gs.cpp`, `read_floatingbus`), the byte the video scanner is
+  fetching from main memory -- in 80 columns, the text screen's odd
+  columns. `$A2` is a `"`. When one was under the scanner at the VM's read,
+  slot 7 was the card; `GEOMETRY` then read `STATUS` from the floating bus
+  too, found `ERR` set, and the line was `E_NOCARD`. Line 11 came after
+  four lines with quotes in them.
+- **Reproduced**: a session printing `[ "" "" "" … ]` (quotes in both
+  columns of a pair) between `1 + 2 * 3` lines: 7 of 15 lines `E_NOCARD`.
+  The first try, printing `"\"\"\"…"`, failed none of 17: every quote sat
+  in an even column, aux memory, which the floating bus never shows.
+- **The fix** (the owner's choice of probe): the card must also give back
+  four bytes written to `LEN` (CARD-ISA.md "Finding the card", `card_echoes`
+  in card.c) -- 10 card accesses and 1,073 cycles a line. a2min models the
+  case: `A2MIN_FLOAT_SLOT=7` sets slot 7 to Your Card, empty, every read
+  `$A2`. `just a2min-gs floating` answered `E_NOCARD` before the fix and the
+  host's answer after, and every mutation run now has that slot, which
+  catches a VM that takes an `ID` of `$A2` for the card.
+  On MAME the quote session then answered all 18 lines with the card, its
+  work a2min's on each, and the full session passed.
+- **On a real IIgs the same**: the Control Panel's factory setting has slot
+  7 Your Card, and with it empty and a quote on the screen the VM would
+  have missed its card now and then.

@@ -80,12 +80,33 @@ static void cw8(uint16_t off, uint16_t v)
 /* The bytes in a heap half, as the card reports them (vm.h); set by card_find */
 uint32_t card_half;
 
+/* Whether the slot_x card gives back what was written to LEN (CARD-ISA.md
+ * "Finding the card"). An ID of $A2 alone is not the card: an empty slot set
+ * to Your Card reads the floating bus, the byte the video scanner is
+ * fetching, and $A2 is a '"' on the text screen -- on MAME a line answered
+ * E_NOCARD whenever one was under the scanner (EMULATOR.md, 2026-12-05).
+ * Four bytes outside $A0-$FF, where normal text sits on the screen, and none
+ * $E0 (what blanking returns: the last byte of `lda >$E0C0nX,x`); the floating
+ * bus would have to give all four, in order. GEOMETRY overwrites LEN next. */
+static int card_echoes(void)
+{
+    cw8(REG_CTRL, 0x08);                        /* rewind LEN's index */
+    cw8(REG_LEN, 0x5A);
+    cw8(REG_LEN, 0x3C);
+    cw8(REG_LEN, 0x0F);
+    cw8(REG_LEN, 0x96);
+    cw8(REG_CTRL, 0x08);
+    return cr8(REG_LEN) == 0x5A && cr8(REG_LEN) == 0x3C
+        && cr8(REG_LEN) == 0x0F && cr8(REG_LEN) == 0x96;
+}
+
 /* Find the card: in each slot set to Your Card -- bit n of $C02D, as the
- * Control Panel sets it -- slot 7 down to 1, ID $A2 at $E0C0n1 (n = 8 + slot).
- * A slot set to its built-in port is never read: there $C0n1 is the port's
- * (slot 6's disk, slot 7's AppleTalk). slot_x = 0 if none. Once found, ask
- * the card how big its heap's halves are. Every register is reached by long
- * address, $E0C0nX, so the data bank can be anything (plan 2). */
+ * Control Panel sets it -- slot 7 down to 1, ID $A2 at $E0C0n1 (n = 8 + slot)
+ * and LEN echoed (card_echoes). A slot set to its built-in port is never
+ * read: there $C0n1 is the port's (slot 6's disk, slot 7's AppleTalk).
+ * slot_x = 0 if none. Once found, ask the card how big its heap's halves
+ * are. Every register is reached by long address, $E0C0nX, so the data bank
+ * can be anything (plan 2). */
 void card_find(void)
 {
     uint16_t yours = 0, bit;
@@ -96,7 +117,7 @@ void card_find(void)
         rep #0x20
     }
     for (slot_x = 0x70, bit = 0x80; slot_x != 0; slot_x -= 0x10, bit >>= 1)
-        if ((yours & bit) && cr8(REG_CTRL) == CARD_ID) {
+        if ((yours & bit) && cr8(REG_CTRL) == CARD_ID && card_echoes()) {
             card_half = card_geometry();
             return;
         }

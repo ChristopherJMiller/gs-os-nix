@@ -101,6 +101,12 @@ constexpr uint32_t HB_REGION = 0x70, HB_STACK_LO = 0xB0, HB_STACK_HI = 0xB2;
 // to Your Card and empty: its registers read $00, so the VM finds no card.
 int card_slot = 4;
 bool card_absent = false;
+// A2MIN_FLOAT_SLOT=n: slot n set to Your Card too, and empty. On the IIgs an
+// empty slot's registers read the floating bus -- the byte the video scanner
+// is fetching -- and a '"' on the text screen is $A2, the card's ID: here every
+// read is $A2, the worst case; writes go nowhere. The VM must not take it for
+// the card (card.c card_find; docs/EMULATOR.md, 2026-12-05).
+int float_slot = 0;
 // Armed for the VM's runs (Task 5): a read or write of a slot's registers
 // that is not set to Your Card ends the run -- on the IIgs it is the built-in
 // port's (slot 6's disk, slot 7's AppleTalk), never the card's. Off for the
@@ -330,10 +336,12 @@ uint8_t rd8(uint32_t a) {
     a &= 0xFFFFFF;
     if (is_slot_io(a)) {
         if (slot_of(a) == card_slot) return card_absent ? 0x00 : card_read(a & 0x0F);
+        if (float_slot && slot_of(a) == float_slot) return 0xA2;
         if (your_card_only) not_your_card("a read of", a);
         return 0x00;                      // empty slot: the scan must see nothing
     }
-    if (is_slot_reg(a)) return static_cast<uint8_t>(card_slot > 0 ? 1u << card_slot : 0);
+    if (is_slot_reg(a))
+        return static_cast<uint8_t>((card_slot > 0 ? 1u << card_slot : 0) | (float_slot > 0 ? 1u << float_slot : 0));
     if (io_bank(a) && (a & 0xFFFF) == 0xC029) return newvideo;
     if (a >= RAM_BYTES) die("read outside modelled RAM", a);
     return ram[a];
@@ -343,6 +351,7 @@ void wr8(uint32_t a, uint8_t v) {
     a &= 0xFFFFFF;
     if (is_slot_io(a)) {
         if (slot_of(a) == card_slot) { if (!card_absent) card_write(a & 0x0F, v); }
+        else if (float_slot && slot_of(a) == float_slot) {}
         else if (your_card_only) not_your_card("a write to", a);
         return;
     }
@@ -1148,6 +1157,13 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         ram[hb_base + HB_VERB_MASK] = static_cast<uint8_t>(std::strtoul(m, nullptr, 0));
     if (const char *n = std::getenv("A2MIN_NO_CARD"))
         if (n[0] == '1') card_absent = true;    // the slot is Your Card's, and empty
+    if (const char *f = std::getenv("A2MIN_FLOAT_SLOT"); f && *f) {
+        float_slot = std::atoi(f);
+        if (float_slot < 1 || float_slot > 7 || float_slot == card_slot) {
+            std::fprintf(stderr, "A2MIN_FLOAT_SLOT must be a slot 1..7 other than the card's\n");
+            return 2;
+        }
+    }
     if (const char *r = std::getenv("A2MIN_CARD_REFUSE"); r && *r)
         refuse_verb = static_cast<int>(std::strtoul(r, nullptr, 0));
     // A2MIN_RSET_LIMIT shrinks the VM's remembered set (vm.h RSET_LIMIT_ADDR) so

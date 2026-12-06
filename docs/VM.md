@@ -84,7 +84,12 @@ rather than running off the first, since the two need not be neighbours
 **The card** is found where the IIgs's Control Panel says a card is: in a
 slot set to Your Card, bit n of `$C02D` (`card_find`, card.c, Task 5). The
 VM reads that once, then the ID (`$A2`) at `$E0C0n1` of each such slot, 7
-down to 1; a slot set to its built-in port (slot 6's disk, slot 7's
+down to 1, and takes the first whose `LEN` also gives back four bytes
+written to it (`card_echoes`, CARD-ISA.md "Finding the card"): an empty Your
+Card slot reads the floating bus, and a `"` under the video scanner is `$A2`
+(found on MAME, 2026-12-05: EMULATOR.md "Finding the card on MAME"). The
+echo is 10 card accesses and 1,073 cycles a run, on all six benchmarks.
+A slot set to its built-in port (slot 6's disk, slot 7's
 AppleTalk) is never read, since there `$C0n1` is the port's. Every register
 is reached by long address, `$E0C0nX`, with `LDA long,X` and `STA long,X`:
 the I/O page is in banks `$00`, `$01`, `$E0` and `$E1`, and only `$E0`'s
@@ -92,7 +97,10 @@ does not depend on the data bank. a2min decodes all four, answers `$C02D`
 with the card's slot (also under `A2MIN_NO_CARD`, where that slot is empty
 and reads `$00`), and ends a VM run that touches a slot not set to Your
 Card: `error: a read of slot 7's registers, which is not set to Your Card`
-(`just a2min-gs slots`). The cost: a cycle a card access, as a2min counts
+(`just a2min-gs slots`). `A2MIN_FLOAT_SLOT=7` sets slot 7 to Your Card as
+well, empty, every read `$A2` -- the floating bus at its worst; `just
+a2min-gs floating` and every mutation run (`scripts/mutation-vm.sh`) have
+the VM find the card in slot 4 past it. The cost: a cycle a card access, as a2min counts
 `LDA long,X` against `LDA abs,X` -- +0.21% over the six benchmarks
 (207,244,269 cycles), each benchmark's change its bus accesses less the ~192
 cycles `card_find` saves by skipping slots 7-5; with Tasks 3 and 4, -0.74%

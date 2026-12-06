@@ -148,8 +148,11 @@ vm-change skill, committed when its gates pass.
    answers on the emulated IIgs** (`just a2gs-repl`): item 0 is done.
    ~~The card's work on MAME, line by line~~ (2026-12-05,
    [plan](superpowers/plans/2026-12-05-card-on-mame.md)): every line's verbs
-   a2min's; a 4 KB hash 1.2 emulated s with the card, 16.7 without.
-   Next: item 1's parked tasks 6-8.
+   a2min's; a 4 KB hash 1.2 emulated s with the card, 16.7 without. It
+   found the VM taking an empty Your Card slot 7 for the card when its
+   floating bus read `$A2` (a `"` on screen): the card must now echo `LEN`
+   too (CARD-ISA.md "Finding the card", EMULATOR.md "Finding the card on
+   MAME"). Next: item 1's parked tasks 6-8.
 
 1. **Long lists** -- designed: [HEAP.md](HEAP.md) "Long lists". Today
    `sort` gives out at ~493 elements, `filter` at ~971, `genList` at

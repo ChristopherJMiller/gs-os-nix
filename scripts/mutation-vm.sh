@@ -70,6 +70,10 @@ export A2MIN_PRINT=1                                # the VM prints too (print.c
 # filling one is cheap, which is what the mature mutations need (a2min's
 # default, 8 MB, is the scoreboard's).
 export A2MIN_CARD_HALF=0x80000
+# Slot 7 set to Your Card and empty, as the IIgs ships, its floating bus
+# reading $A2 -- a '"' under the video scanner, the card's ID -- on every read:
+# the VM must still find the card in slot 4 (card.c card_echoes).
+export A2MIN_FLOAT_SLOT=7
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/orig" "$WORK/src"
@@ -1155,7 +1159,11 @@ mutate "stack: S never moved to the block" main.c \
 # The card's slot (card.c card_find; plan 2, Task 5): only a slot set to Your
 # Card in $C02D is read; a2min ends a VM run that reads any other.
 mutate "slots: the scan ignores \$C02D" card.c \
-       's/^        if ((yours \& bit) \&\& cr8(REG_CTRL) == CARD_ID) {$/        if (cr8(REG_CTRL) == CARD_ID) {/'
+       's/^        if ((yours \& bit) \&\& cr8(REG_CTRL) == CARD_ID \&\& card_echoes()) {$/        if (cr8(REG_CTRL) == CARD_ID \&\& card_echoes()) {/'
+# An ID of $A2 is not the card (card_echoes): every run here has slot 7 set to
+# Your Card and empty, its floating bus reading $A2 (A2MIN_FLOAT_SLOT, above).
+mutate "slots: an ID of \$A2 taken for the card" card.c \
+       's/^        if ((yours \& bit) \&\& cr8(REG_CTRL) == CARD_ID \&\& card_echoes()) {$/        if ((yours \& bit) \&\& cr8(REG_CTRL) == CARD_ID) {/'
 mutate "slots: each slot tested against its neighbour's bit" card.c \
        's/^    for (slot_x = 0x70, bit = 0x80; /    for (slot_x = 0x70, bit = 0x40; /'
 

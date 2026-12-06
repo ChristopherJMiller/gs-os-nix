@@ -8,10 +8,22 @@ plus the 2 KB shared expansion window `$C800–$CFFF` arbitrated via `take_c800`
 
 On the IIgs the card's slot must be set to **Your Card** in the Control Panel
 (bit `n` of `$C02D`); set to its built-in port, the slot's `$C0nX` is the
-port's and the card is never addressed. Software finds the card by reading
-`$C02D`, then `ID` in each slot whose bit is set, 7 down to 1. The VM reaches
-the registers at `$E0C0nX` by long address, so its data bank need not be 0
-(VM.md "The card").
+port's and the card is never addressed.
+
+### Finding the card
+
+Software reads `$C02D`, then, in each slot whose bit is set, 7 down to 1:
+`ID` must read `$A2`, and `LEN` must give back what was written to it --
+`CTRL` `$08` (rewind), four bytes to `LEN`, `CTRL` `$08`, four reads of `LEN`
+returning them in order. The first slot that does both is the card. `ID`
+alone is not enough: an empty slot set to Your Card reads the floating bus,
+the byte the video scanner is fetching, and `$A2` is a `"` on the text
+screen. Slot 7 is Your Card out of the box, so an empty slot 7 above the card
+answered `$A2` whenever a quote was under the scanner (EMULATOR.md, "Finding
+the card on MAME"). The VM writes `$5A $3C $0F $96`: none in `$A0-$FF`,
+where normal text sits, and none `$E0`, what blanking returns. The VM
+reaches the registers at `$E0C0nX` by long address, so its data bank need
+not be 0 (VM.md "The card").
 
 No slot ROM at `$CnXX` before L7. The card is not a boot device, so software drives
 `$C0nX` directly. This deliberately avoids reimplementing storage-card firmware.
