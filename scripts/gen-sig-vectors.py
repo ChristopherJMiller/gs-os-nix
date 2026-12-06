@@ -6,9 +6,9 @@ kinds of ground truth (D7), as scripts/gen-vectors.py has:
 
   host       gen-sig-vectors.py [OUTDIR]
              A throwaway key (`nix key generate-secret`) signs store paths made
-             by builtins.toFile: `nix copy` puts them in a file:// cache with no
-             compression and `nix store sign` signs them there; then the secret
-             is deleted. The lines are those signatures as signed, each followed
+             by builtins.toFile, and an empty directory added by `nix store
+             add`: `nix copy` puts them in a file:// cache with no compression
+             and `nix store sign` signs them there; then the secret is deleted. The lines are those signatures as signed, each followed
              by a negative that changes one thing. `nix store verify` judges
              every line, on a narinfo carrying that line's Sig and with that
              line's key trusted; the run fails if a verdict is not the one the
@@ -160,10 +160,14 @@ def summary(lines) -> str:
 # --- host-made vectors -------------------------------------------------------
 
 # Fingerprint lengths the bases must have. A fingerprint with no references is
-# 111 bytes plus the name's length (NarSize has three digits here), so 112 is
-# the shortest there is. SHA-512 hashes R || A || M, 64 + |M| bytes: 175, 176
-# and 192 put that at 239, 240 and 256 -- the length field just fitting the
-# last block, spilling into a new one, and the data ending on a block.
+# 108 bytes plus the name's length plus NarSize's digits. A regular file's NAR
+# is at least 112 bytes, three digits, so a toFile path of a t - 111 byte name
+# makes a t-byte fingerprint; an empty directory's NAR is 96 bytes, two
+# digits, and with a one-byte name makes the shortest fingerprint there is,
+# 111 bytes. SHA-512 hashes R || A || M, 64 + |M| bytes: 175, 176 and 192 put
+# that at 239, 240 and 256 -- the length field just fitting the last block,
+# spilling into a new one, and the data ending on a block.
+SHORTEST = 111
 TARGETS = (112, 128, 175, 176, 192)
 REFS = (("a2nix-ref-1", "ref one"), ("a2nix-ref-2", "ref two"), ("a2nix-ref-3", "ref three"))
 
@@ -252,12 +256,14 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
     assert pk.startswith(KEY_NAME + ":") and len(key_a) == 32
 
     # The bases, one per negative and one more to end on a valid line: the
-    # boundary lengths, three small paths and one that refers to all three,
-    # then more lengths. A name of t - 111 bytes makes a t-byte fingerprint.
+    # empty directory, the boundary lengths, three small paths and one that
+    # refers to all three, then more lengths.
     n_bases = len(negatives(key_a, bytes(64))) + 1
     fills = [t for t in range(113, 323, 3) if t not in TARGETS]
-    fills = fills[: n_bases - len(TARGETS) - len(REFS) - 1]
-    targets = [*TARGETS, *[None] * (len(REFS) + 1), *fills]
+    fills = fills[: n_bases - 1 - len(TARGETS) - len(REFS) - 1]
+    targets = [SHORTEST, *TARGETS, *[None] * (len(REFS) + 1), *fills]
+    (tmp / "empty").mkdir()
+    empty = run(["nix", "store", "add", "--name", "d", str(tmp / "empty")]).strip()
 
     def sized(t: int) -> str:
         return f'(builtins.toFile "{("a2nix-sig-" + "x" * t)[: t - 111]}" "a2nix sig {t}")'
@@ -266,7 +272,7 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
     uses = " ".join(f"${{builtins.elemAt r {i}}}" for i in range(len(REFS)))
     expr = (f"let r = [ {refs} ]; in [ {' '.join(map(sized, TARGETS))} ] ++ r"
             f' ++ [ (builtins.toFile "a2nix-refs" "{uses}") {" ".join(map(sized, fills))} ]')
-    paths = json.loads(run(["nix", "eval", "--json", "--expr", expr]))
+    paths = [empty, *json.loads(run(["nix", "eval", "--json", "--expr", expr]))]
     assert len(paths) == n_bases == len(targets), (len(paths), n_bases)
 
     cache = tmp / "cache"
@@ -367,10 +373,12 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
         "changes one thing. Every line's verdict is `nix store verify --no-contents",
         "--sigs-needed 1 --trusted-public-keys <A>` on a narinfo with that Sig (exit 0",
         "valid, 2 untrusted); a failing line's reason is the first rule it breaks.",
-        f"Fingerprints of {lens[0]} to {lens[-1]} bytes. b00-b04's are 112, 128, 175, 176 and",
-        "192: SHA-512 then hashes 176, 192, 239, 240 and 256 bytes (R || A || M; at 239",
-        "the length field just fits the last block, at 240 it spills into a new one, at",
-        f"256 the data ends on a block). {refs_label}'s path has three references.",
+        f"Fingerprints of {lens[0]} to {lens[-1]} bytes. b00 is an empty directory named d,",
+        "the shortest fingerprint there is (111: a 96-byte NAR); b01-b05 are 112, 128,",
+        "175, 176 and 192 -- SHA-512 then hashes 176, 192, 239, 240 and 256 bytes",
+        "(R || A || M; at 239 the length field just fits the last block, at 240 it",
+        f"spills into a new one, at 256 the data ends on a block). {refs_label}'s path has",
+        "three references.",
         f"Lines: {summary(lines)}.",
         "",
         "<label> <A> <R||S> <message>",

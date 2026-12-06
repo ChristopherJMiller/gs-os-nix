@@ -1,127 +1,127 @@
-b00-ok-112 ok
+b00-ok-111 ok
 b00-msg-bit fail mismatch
-b01-ok-128 ok
+b01-ok-112 ok
 b01-s-L-1 fail mismatch
-b02-ok-175 ok
+b02-ok-128 ok
 b02-r-bit0 fail mismatch
-b03-ok-176 ok
+b03-ok-175 ok
 b03-r-sign fail mismatch
-b04-ok-192 ok
+b04-ok-176 ok
 b04-a-neg fail mismatch
-b05-ok-122 ok
+b05-ok-192 ok
 b05-a-maxcanon fail mismatch
 b06-ok-122 ok
 b06-a-y2 fail a-invalid
 b07-ok-122 ok
 b07-a-y2-sign fail a-invalid
-b08-ok-288 ok
+b08-ok-122 ok
 b08-r-p+2 fail mismatch
-b09-ok-113 ok
+b09-ok-288 ok
 b09-r-p+3 fail mismatch
-b10-ok-116 ok
+b10-ok-113 ok
 b10-r-p+4 fail mismatch
-b11-ok-119 ok
+b11-ok-116 ok
 b11-r-p+5 fail mismatch
-b12-ok-122 ok
+b12-ok-119 ok
 b12-r-p+6 fail mismatch
-b13-ok-125 ok
+b13-ok-122 ok
 b13-r-p+7 fail mismatch
-b14-ok-131 ok
+b14-ok-125 ok
 b14-r-p+8 fail mismatch
-b15-ok-134 ok
+b15-ok-131 ok
 b15-r-p+9 fail mismatch
-b16-ok-137 ok
+b16-ok-134 ok
 b16-r-p+10 fail mismatch
-b17-ok-140 ok
+b17-ok-137 ok
 b17-r-p+11 fail mismatch
-b18-ok-143 ok
+b18-ok-140 ok
 b18-r-p+12 fail mismatch
-b19-ok-146 ok
+b19-ok-143 ok
 b19-r-p+13 fail mismatch
-b20-ok-149 ok
+b20-ok-146 ok
 b20-r-p+14 fail mismatch
-b21-ok-152 ok
+b21-ok-149 ok
 b21-r-p+15 fail mismatch
-b22-ok-155 ok
+b22-ok-152 ok
 b22-r-p+16 fail mismatch
-b23-ok-158 ok
+b23-ok-155 ok
 b23-r-p+17 fail mismatch
-b24-ok-161 ok
+b24-ok-158 ok
 b24-r-p+18 fail mismatch
-b25-ok-164 ok
+b25-ok-161 ok
 b25-s+L fail s-noncanonical
-b26-ok-167 ok
+b26-ok-164 ok
 b26-s-L fail s-noncanonical
-b27-ok-170 ok
+b27-ok-167 ok
 b27-s-top20 fail s-noncanonical
-b28-ok-173 ok
+b28-ok-170 ok
 b28-s-top40 fail s-noncanonical
-b29-ok-179 ok
+b29-ok-173 ok
 b29-s-top80 fail s-noncanonical
-b30-ok-182 ok
+b30-ok-179 ok
 b30-r-small0 fail r-small-order
-b31-ok-185 ok
+b31-ok-182 ok
 b31-a-small0 fail a-small-order
-b32-ok-188 ok
+b32-ok-185 ok
 b32-r-small0-sign fail r-small-order
-b33-ok-191 ok
+b33-ok-188 ok
 b33-a-small0-sign fail a-small-order
-b34-ok-194 ok
+b34-ok-191 ok
 b34-r-small1 fail r-small-order
-b35-ok-197 ok
+b35-ok-194 ok
 b35-a-small1 fail a-small-order
-b36-ok-200 ok
+b36-ok-197 ok
 b36-r-small1-sign fail r-small-order
-b37-ok-203 ok
+b37-ok-200 ok
 b37-a-small1-sign fail a-small-order
-b38-ok-206 ok
+b38-ok-203 ok
 b38-r-small2 fail r-small-order
-b39-ok-209 ok
+b39-ok-206 ok
 b39-a-small2 fail a-small-order
-b40-ok-212 ok
+b40-ok-209 ok
 b40-r-small2-sign fail r-small-order
-b41-ok-215 ok
+b41-ok-212 ok
 b41-a-small2-sign fail a-small-order
-b42-ok-218 ok
+b42-ok-215 ok
 b42-r-small3 fail r-small-order
-b43-ok-221 ok
+b43-ok-218 ok
 b43-a-small3 fail a-small-order
-b44-ok-224 ok
+b44-ok-221 ok
 b44-r-small3-sign fail r-small-order
-b45-ok-227 ok
+b45-ok-224 ok
 b45-a-small3-sign fail a-small-order
-b46-ok-230 ok
+b46-ok-227 ok
 b46-r-small4 fail r-small-order
-b47-ok-233 ok
+b47-ok-230 ok
 b47-a-small4 fail a-small-order
-b48-ok-236 ok
+b48-ok-233 ok
 b48-r-small4-sign fail r-small-order
-b49-ok-239 ok
+b49-ok-236 ok
 b49-a-small4-sign fail a-small-order
-b50-ok-242 ok
+b50-ok-239 ok
 b50-r-small5 fail r-small-order
-b51-ok-245 ok
+b51-ok-242 ok
 b51-a-small5 fail a-noncanonical
-b52-ok-248 ok
+b52-ok-245 ok
 b52-r-small5-sign fail r-small-order
-b53-ok-251 ok
+b53-ok-248 ok
 b53-a-small5-sign fail a-noncanonical
-b54-ok-254 ok
+b54-ok-251 ok
 b54-r-small6 fail r-small-order
-b55-ok-257 ok
+b55-ok-254 ok
 b55-a-small6 fail a-noncanonical
-b56-ok-260 ok
+b56-ok-257 ok
 b56-r-small6-sign fail r-small-order
-b57-ok-263 ok
+b57-ok-260 ok
 b57-a-small6-sign fail a-noncanonical
-b58-ok-266 ok
+b58-ok-263 ok
 b58-a-p+2 fail a-noncanonical
-b59-ok-269 ok
+b59-ok-266 ok
 b59-a-p+8 fail a-noncanonical
-b60-ok-272 ok
+b60-ok-269 ok
 b60-a-p+9 fail a-noncanonical
-b61-ok-275 ok
+b61-ok-272 ok
 b61-a-p+18 fail a-noncanonical
-b62-ok-278 ok
+b62-ok-275 ok
 b62-a-p+9-sign fail a-noncanonical
-b63-ok-281 ok
+b63-ok-278 ok
