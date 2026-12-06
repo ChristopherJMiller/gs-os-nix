@@ -1,0 +1,5 @@
+# The lines of repl.txt that need the card's heap: with no card each is
+# E_NOMEM, and no other line may be (scripts/a2gs-repl.py; card on MAME,
+# final review). Each line as repl.txt has it.
+builtins.length (builtins.genList (x: toString x) 3000)
+let s = builtins.listToAttrs (builtins.genList (i: { name = "k${toString i}"; value = i; }) 300); in builtins.seq s (builtins.seq (builtins.length (builtins.genList toString 3000)) (builtins.foldl' (a: i: a + s.${"k${toString i}"}) 0 (builtins.genList (i: i) 300)))

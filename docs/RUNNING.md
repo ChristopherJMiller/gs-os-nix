@@ -281,10 +281,12 @@ name in a line presses that key there), printing each line's emulated
 seconds beside a2min's cycles for it and the card's work on it (`a2gs
 card`: the verbs the VM wrote to `CMD`, which must be a2min's for the same
 line), then presses Ctrl-D and waits for the Program Launcher; then types the
-session again on a machine with no card -- each answer a2min's with no card,
-the host's unless `E_NOMEM`, slot 4 never touched -- and prints each line's
-time with the card and without; `just a2gs-repl-boot` boots it with the card and without,
-and the launcher's three refusals: no volume, no file, too little memory.
+session again on a machine with no card -- each answer a2min's with no card:
+the host's, or `E_NOMEM` for the lines `tests/a2gs/repl.heap` lists as
+needing the card's heap, and only those; slot 4 never touched -- and prints
+each line's time with the card and without; `just a2gs-repl-boot` boots it
+with the card and without, and the launcher's three refusals: no volume, no
+file, too little memory.
 
 - *"a2nix: cannot launch /A2NIX/CVM: error $0045"*: no volume `A2NIX` in the
   second drive -- start with both disks; `$0046`: the volume has no `CVM`.

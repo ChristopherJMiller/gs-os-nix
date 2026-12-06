@@ -17,9 +17,10 @@ a2min's for the same line -- the same VM on the same line hands the card the
 same jobs -- and the session must have had the card do each of REQUIRED. The
 accesses are shown, not compared: the VM polls STATUS while the card works.
 Then the same session on a machine with no card: each answer a2min's with no
-card, the host's unless E_NOMEM (a line that needs the card's heap), slot 4's
-registers never touched, and a last table of each line's time with the card
-and without.
+card: the host's, except the lines the .heap beside the session lists --
+lines that need the card's heap -- which must be E_NOMEM; slot 4's registers
+never touched; and a last table of each line's time with the card and
+without.
 
 Beside each line: its emulated seconds on MAME, from the last key typed (the
 Return: `a2gs type` says when) to the next prompt (`a2gs wait-text` says when
@@ -100,6 +101,15 @@ def read_session(path):
     lines = [l for l in open(path, encoding="ascii").read().split("\n") if l]
     exp = os.path.splitext(path)[0] + ".exp"
     return lines, exp
+
+
+def read_heap(path):
+    """the .heap beside the session: its lines that need the card's heap,
+    E_NOMEM with no card (none if there is no .heap)"""
+    heap = os.path.splitext(path)[0] + ".heap"
+    if not os.path.exists(heap):
+        return heap, set()
+    return heap, {l for l in open(heap, encoding="ascii").read().split("\n") if l and not l.startswith("#")}
 
 
 def update(args):
@@ -213,13 +223,14 @@ def a2min_line(a2min, vm, line, card=True):
                                  work=card_work(v.group(1)) if v else None)
 
 
-def typed(args, m, vm, lines, answers, card):
+def typed(args, m, vm, lines, answers, card, heap=frozenset(), heap_file=""):
     """Each line typed on the machine and checked. With the card: the answer
     the host's, and the card's work on the line -- the verbs the VM wrote to
     CMD, counted by the harness's taps -- a2min's for the same line; the
     session must have exercised REQUIRED. With none: the answer a2min's with
-    no card, the host's unless E_NOMEM (a line that needs the card's heap),
-    and slot 4's registers never touched. Then Ctrl-D, and GS/OS's Program
+    no card -- the host's, or E_NOMEM for a line in heap (it needs the
+    card's heap), and only for those -- and slot 4's registers never
+    touched. Then Ctrl-D, and GS/OS's Program
     Launcher must take the display. Returns (what was wrong or None, each
     line's (MAME seconds, a2min's line))."""
     bad, out, seen = None, [], {}
@@ -249,14 +260,21 @@ def typed(args, m, vm, lines, answers, card):
             if mine.answer != got:
                 same += f", a2min's {mine.answer[:40]!r}"
         else:
-            right = got == mine.answer and (got == want or got == "error: E_NOMEM")
+            wanted = "error: E_NOMEM" if ln in heap else want
+            right = got == mine.answer == wanted
             same = ("ok" if got == want else got) if right else f"DIFFERS: {got[:40]!r}, a2min's {mine.answer[:40]!r}"
         print(f"{ln[:44]:<44} {t1 - t0:>7.2f} {secs:>8.2f} {mine.cycles or 0:>13,} {(t1 - t0) / secs:>6.2f}  {same}")
         print(f"{'':4}card: {accesses:,} accesses (a2min {mine.accesses or 0:,}); "
               + (show(mine.work) if work == mine.work else f"MAME {show(work)}, a2min {show(mine.work or {})}"))
         if not right and bad is None:
-            bad = (f"line {i}, {ln!r}: MAME's answer is {got!r}, "
-                   + (f"the host's {want!r}" if card else f"a2min's with no card {mine.answer!r}, the host's {want!r}"))
+            if card:
+                bad = f"line {i}, {ln!r}: MAME's answer is {got!r}, the host's {want!r}"
+            elif ln in heap:
+                bad = (f"line {i}, {ln!r}: with no card MAME answers {got!r}, a2min {mine.answer!r}; "
+                       f"{heap_file} lists it as needing the card's heap: E_NOMEM")
+            else:
+                bad = (f"line {i}, {ln!r}: with no card MAME answers {got!r}, a2min {mine.answer!r}; "
+                       f"the host's {want!r} (only a line {heap_file} lists may be E_NOMEM)")
         if card and work != mine.work and bad is None:
             bad = f"line {i}, {ln!r}: MAME's card work {show(work)}, a2min's {show(mine.work or {})}"
     if card:
@@ -294,13 +312,18 @@ def check(args):
         print("A2GS-REPL FAILED: cannot build .#a2gs, .#a2gs-disk-repl, .#a2gs-disk-vm and .#cvm")
         return 1
     vm = f"{cvm}/cvm.omf"
+    heap_file, heap = read_heap(args.session)
+    stale = sorted(heap - set(lines))
+    if stale:
+        print(f"A2GS-REPL FAILED: {heap_file} lists lines the session does not have: {stale[0]!r}")
+        return 1
     disks = (f"{boot}/boot.po", f"{vol}/volume.po")
     runs = {}
     bad = None
     for card in (True, False):
         m = booted(f"{a2gs}/bin/a2gs", f"a2gs-repl-{'' if card else 'nocard-'}{os.getpid()}", disks, card)
         try:
-            bad, runs[card] = typed(args, m, vm, lines, answers, card)
+            bad, runs[card] = typed(args, m, vm, lines, answers, card, heap, heap_file)
         except RuntimeError as e:
             bad = str(e)
         finally:

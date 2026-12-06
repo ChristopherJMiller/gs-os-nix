@@ -391,7 +391,10 @@ the session twice, once with the card and once with none.
 - **With no card, none**: zero accesses to slot 4 on every line (watched all
   the same), fifteen answers the host's, and two `E_NOMEM`, each a2min's
   with no card: the 3,000-element `genList` and the lookups, whose
-  survivors have nowhere to go without the card's heap.
+  survivors have nowhere to go without the card's heap. Those two are
+  listed in `tests/a2gs/repl.heap`, and only a listed line may be
+  `E_NOMEM` with no card, so a CPU path that stopped answering would fail
+  the run, not shift its count (the final review).
 - **What the card buys, and what it costs** (MAME's emulated seconds; the
   floor is ~1.2 s, "Our REPL answers"):
 
