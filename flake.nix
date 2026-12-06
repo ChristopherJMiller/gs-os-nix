@@ -402,6 +402,28 @@
             grep -q "^REPL SESSION SELF-TEST OK" "$out"
           '';
 
+        # Ed25519 on the 65816, no card (docs/ED25519.md; `just sig
+        # A2MIN_NO_CARD=1`, whose script this runs): every line of
+        # tests/sig/*.vec through `a2min --sig`, each verdict held to its .exp --
+        # libsodium's, ok or the first rule broken. All 143 lines, not a subset:
+        # 7 min 13 s and 8 min 38 s where it was measured (2026-12-06, the same
+        # 36.5 G cycles), under the plan's ten minutes for running them all.
+        sig-cpu = pkgs.runCommandCC "check-sig-cpu"
+          { nativeBuildInputs = [ pkgs.verilator pkgs.python3 ]; }
+          ''
+            cp -r ${self}/rtl ${self}/sim ${self}/tests ${self}/scripts .
+            chmod -R +w .
+            patchShebangs scripts
+            verilator --cc --exe --build -j $NIX_BUILD_CORES \
+              -Irtl --top-module a2nix_card \
+              -Wall -Wno-DECLFILENAME \
+              --Mdir build -o a2min \
+              rtl/a2nix_card.v sim/a2min.cpp
+            A2MIN_NO_CARD=1 python3 scripts/sig-test.py --a2min ./build/a2min --vm ${ours.cvm}/cvm.omf \
+              tests/sig/*.vec | tee "$out"
+            grep -q "^SIG OK" "$out"
+          '';
+
         # a2min standing in for the IIgs under GS/OS (plan 2, scripts/a2min-gs.sh):
         # the harness block, the Memory Manager, the launch, the card's slot.
         a2min-gs = pkgs.runCommandCC "check-a2min-gs"

@@ -46,6 +46,14 @@ void   str_sha256(obj_t *so, uint8_t *dig);         /* of a forced STRING origin
 #define HS_SHA1     2                       /* 20 */
 #define HS_SHA512   3                       /* 64 */
 void   str_hash(obj_t *so, uint8_t algo, uint8_t *dig);   /* of a forced STRING original, on the CPU */
+/* SHA-512 of bytes in memory, through str_hash's block function: of one
+ * buffer, or of pieces (ed25519.c's R || A || M) -- begin, add each, end.
+ * The 64-byte digest. */
+struct sha512 { uint64_t h[8]; uint32_t n; uint8_t buf[128]; };
+void   sha512_begin(struct sha512 *s);
+void   sha512_add(struct sha512 *s, const uint8_t *p, uint32_t n);
+void   sha512_end(struct sha512 *s, uint8_t *dig);
+void   sha512_bytes(const uint8_t *p, uint32_t n, uint8_t *dig);
 uint8_t hash_type(obj_t *t);                        /* strings.c: a hash type's HS_*, 0 for sha256 */
 void   hash_top(uint8_t algo);                      /* strings.c: the STRING on top becomes its hex digest */
 _Noreturn void gsos_exit(const char *t, uint16_t n);  /* strings.c: E_GSOS, the name t[0..n) in RESULT */

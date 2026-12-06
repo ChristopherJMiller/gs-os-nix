@@ -92,7 +92,7 @@ uint32_t hb_base = 0;
 constexpr uint32_t HB_RESULT = 0x00, HB_DIAG = 0x10, HB_STAT = 0x20,      // RESULT, DIAG (main.c diag_write), STAT
                    HB_GC_STRESS = 0x30, HB_VERB_MASK = 0x31, HB_RSET_LIMIT = 0x32, HB_RESERVE_STRESS = 0x33,
                    HB_GSOS = 0x34, HB_MATURE_STRESS = 0x35, HB_FRONT_MODE = 0x36, HB_PRINT = 0x37,
-                   HB_SRC_LEN = 0x38, HB_FLAGS_END = 0x3A, HB_STATS = 0x40, HB_SIG = 0xE0;
+                   HB_SRC_LEN = 0x38, HB_SIG_TRACE = 0x3A, HB_FLAGS_END = 0x3B, HB_STATS = 0x40, HB_SIG = 0xE0;
 constexpr char HB_SIGNATURE[] = "A2NIXHB1";
 constexpr uint32_t HB_REGION = 0x70, HB_STACK_LO = 0xB0, HB_STACK_HI = 0xB2;
 
@@ -1092,7 +1092,8 @@ constexpr int RG_IMAGE = 2, RG_SOURCE = 5, RG_FRONT_OUT = 7;
 uint32_t region(int i);
 uint8_t front_mode = 0;                   // 0 run the image; 1 --lex; 2 --cst; 3 --ast; 4 --compile;
                                           // 5 --run-nix, compiled on the target and run;
-                                          // 6 --repl, lines typed (M3)
+                                          // 6 --repl, lines typed (M3);
+                                          // 7 --sig, Ed25519 vectors (ED25519.md)
 const char *compile_out = nullptr;       // --compile's image file
 // What the VM printed (A2MIN_PRINT) against what a2min prints: a line each.
 // A difference is an error line of its own, which the scoreboard counts.
@@ -1126,6 +1127,20 @@ void wdm_hook(uint8_t sig, uint32_t at) {
 }
 
 bool load_vm(const char *path);             // the VM, launched or flat (below)
+
+// The VM's error codes' names (opcodes.h), as an error line gives them
+const char *error_name(uint8_t code) {
+    static const char *names[] = { "E_NONE?", "E_BADOP", "E_TYPE", "E_DIVZERO",
+                                   "E_INFREC", "E_NOMEM", "E_BADNBC", "E_NOCARD",
+                                   "E_ASSERT", "E_THROW", "E_ABORT", "E_NOATTR",
+                                   "E_INDEX", "E_NOVAR", "E_UNSUP", "E_OVERFLOW",
+                                   "E_DUPATTR", "E_REGEX", "E_GSOS", "E_TOML", "E_FILE",
+                                   "E_PARSE" };
+    return code < sizeof(names) / sizeof(names[0]) ? names[code] : "E_?";
+}
+// a2min --sig: the cycles a vector may take, for the budget (ED25519.md
+// "Measured": a check with no card)
+constexpr uint64_t SIG_BUDGET = 1'000'000'000;
 
 int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     if (!load_vm(vm_path)) return 2;
@@ -1202,11 +1217,24 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
     const char *mount = std::getenv("A2MIN_MOUNT");
     if (mount && *mount && !gsos.mount(mount)) { std::fprintf(stderr, "A2MIN_MOUNT must be /prefix=dir\n"); return 2; }
     if (front_mode == 3 || front_mode == 4 || (front_mode == 5 && !gsos.mounts.empty())) gsos.mount("/h=/");
-    if (!gsos.mounts.empty() || target_print) {     // the console is there with no volume too
+    if (!gsos.mounts.empty() || target_print || front_mode == 7) {     // the console is there with no volume too
         gsos_on = true;
         ram[hb_base + HB_GSOS] = gsos.mounts.empty() ? 0 : 1;
     }
-    if (front_mode == 6) {                  // --repl: what is typed, from the file or standard input
+    // --sig: the vectors, as --repl's lines are typed; A2MIN_SIG_TRACE=1 has the
+    // VM print each check's A, R, S and k too (vm.h SIG_TRACE_ADDR). A check
+    // costs hundreds of millions of cycles with no card: the budget, a hang
+    // detector, is the default's and SIG_BUDGET a vector.
+    uint64_t budget = 2'500'000'000;
+    if (front_mode == 7) {
+        if (const char *t = std::getenv("A2MIN_SIG_TRACE")) ram[hb_base + HB_SIG_TRACE] = (t[0] == '1') ? 1 : 0;
+        std::ifstream f(nbc_path, std::ios::binary);
+        if (!f) { std::fprintf(stderr, "cannot open %s\n", nbc_path); return 2; }
+        gsos.console_in.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        for (std::size_t i = 0; i < gsos.console_in.size(); ++i)
+            if (gsos.console_in[i] == '\n') budget += SIG_BUDGET;
+        ram[hb_base + HB_FRONT_MODE] = front_mode;
+    } else if (front_mode == 6) {           // --repl: what is typed, from the file or standard input
         if (nbc_path) {
             std::ifstream f(nbc_path, std::ios::binary);
             if (!f) { std::fprintf(stderr, "cannot open %s\n", nbc_path); return 2; }
@@ -1247,7 +1275,7 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         read_chunk_kinds(nbc);
     }
     bring_up_card();
-    const bool halted = run_to_halt();
+    const bool halted = run_to_halt(budget);
     card->final();
     delete card;
     const uint32_t NBC_BASE = region(RG_IMAGE), FRONT_OUT = region(RG_FRONT_OUT);
@@ -1262,6 +1290,18 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
         return 1;
     }
 
+    if (front_mode == 7) {                  // --sig: the verdicts as the VM wrote them
+        std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
+        std::fprintf(stderr, "a2min --sig %s: %llu instructions, %llu CPU cycles\n", nbc_path,
+                     static_cast<unsigned long long>(cpu.instructions), static_cast<unsigned long long>(cpu.cycles));
+        if (sp_floor && sp_low <= sp_top)       // how deep a check goes (ed25519.c ED_STACK)
+            std::fprintf(stderr, "  stack: lowest S $%04X, %u bytes under the top\n", sp_low, sp_top - sp_low);
+        if (profile_on && !syms.empty()) print_symbol_profile();     // after the verdicts
+        if (!halted) { std::printf("error: did not halt\n"); return 1; }
+        if (ram[hb_base + HB_STAT] == 0xFF) { std::printf("error: %s\n", error_name(ram[hb_base + HB_STAT + 1])); return 1; }
+        if (ram[hb_base + HB_STAT] != 0x01) { std::printf("error: status $%02X\n", ram[hb_base + HB_STAT]); return 1; }
+        return 0;
+    }
     if (front_mode == 6) {                  // the session as the VM wrote it, and nothing else
         std::fwrite(gsos.console_out.data(), 1, gsos.console_out.size(), stdout);
         // the phase counters are each line's own (vm_once clears them): the last line's
@@ -1344,14 +1384,8 @@ int run_nbc(const char *vm_path, const char *nbc_path, bool gc_stress) {
 
     const uint8_t status = ram[hb_base + HB_STAT];
     if (status == 0xFF) {
-        static const char *names[] = { "E_NONE?", "E_BADOP", "E_TYPE", "E_DIVZERO",
-                                       "E_INFREC", "E_NOMEM", "E_BADNBC", "E_NOCARD",
-                                       "E_ASSERT", "E_THROW", "E_ABORT", "E_NOATTR",
-                                       "E_INDEX", "E_NOVAR", "E_UNSUP", "E_OVERFLOW",
-                                       "E_DUPATTR", "E_REGEX", "E_GSOS", "E_TOML", "E_FILE",
-                                       "E_PARSE" };
         const uint8_t code = ram[hb_base + HB_STAT + 1];
-        const char *name = code < sizeof(names) / sizeof(names[0]) ? names[code] : "E_?";
+        const char *name = error_name(code);
         cpu.print_trace(stdout);
         {
             // DIAG (target/vm/c/main.c): pc offset, vsp, rsp, nfree, fstack_n, catch_n,
@@ -1729,6 +1763,10 @@ int main(int argc, char **argv) {
     if (argc >= 3 && (std::string(argv[1]) == "--repl" || std::string(argv[1]) == "--repl-gc-stress")) {
         front_mode = 6;                     // M3: [input], else standard input; the transcript out
         return run_nbc(argv[2], argc >= 4 ? argv[3] : nullptr, std::string(argv[1]) == "--repl-gc-stress");
+    }
+    if (argc >= 4 && std::string(argv[1]) == "--sig") {
+        front_mode = 7;                     // test only: Ed25519 vectors, a verdict a line (ED25519.md)
+        return run_nbc(argv[2], argv[3], false);
     }
     if (argc >= 4 && (std::string(argv[1]) == "--run-nix" || std::string(argv[1]) == "--run-nix-gc-stress")) {
         front_mode = 5;                     // a .nix compiled by the VM, then run by it: one run

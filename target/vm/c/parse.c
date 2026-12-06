@@ -20,6 +20,7 @@
 
 #include "vm.h"
 #include "front.h"
+#include "ed25519.h"
 
 segment "front";
 
@@ -758,6 +759,7 @@ int front_run(void)
     case FRONT_AST: ast_dump(); break;
     case FRONT_COMPILE: compile_dump(); break;
     case FRONT_RUN: compile_run(); return 1;
+    case FRONT_SIG: sig_front(); break;         /* ed25519.c: the verdicts are its output */
     case FRONT_REPL:                            /* the line repl.c read */
         if (REPL_LEN > 0xFF00U) nomem();        /* longer than the source bank */
         compile_source(REPL_LEN);

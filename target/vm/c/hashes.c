@@ -181,6 +181,65 @@ static void sha512_block(uint64_t *H, const uint8_t *p)
     H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
 }
 
+/* SHA-512 of bytes in memory (prims.h): ed25519.c's k = SHA-512(R || A || M).
+ * A block is hashed where it lies when it can be, else gathered in buf; n
+ * counts every byte added, and the end pads after them -- $80, zeros, the
+ * length in bits ending a block, a block more when 16 bytes do not fit. */
+void sha512_begin(struct sha512 *s)
+{
+    memcpy(s->h, SHA512_H, 64);
+    s->n = 0;
+}
+
+void sha512_add(struct sha512 *s, const uint8_t *p, uint32_t n)
+{
+    uint16_t fill = (uint16_t)s->n & 127, k;
+    s->n += n;
+    while (n) {
+        if (fill == 0 && n >= 128) {
+            sha512_block(s->h, p);
+            p += 128;
+            n -= 128;
+            continue;
+        }
+        k = 128 - fill;
+        if (n < k) k = (uint16_t)n;
+        memcpy(s->buf + fill, p, k);
+        fill += k;
+        p += k;
+        n -= k;
+        if (fill == 128) {
+            sha512_block(s->h, s->buf);
+            fill = 0;
+        }
+    }
+}
+
+void sha512_end(struct sha512 *s, uint8_t *dig)
+{
+    uint16_t fill = (uint16_t)s->n & 127, i;
+    s->buf[fill++] = 0x80;
+    memset(s->buf + fill, 0, 128 - fill);
+    if (fill > 112) {
+        sha512_block(s->h, s->buf);
+        memset(s->buf, 0, 128);
+    }
+    /* n * 8, big-endian: five bytes of it, by bytes (no 32-bit shift) */
+    for (i = 0; i < 4; ++i)
+        s->buf[127 - i] = (uint8_t)((BYTE_OF(s->n, i) << 3) | (i ? BYTE_OF(s->n, i - 1) >> 5 : 0));
+    s->buf[123] = (uint8_t)(BYTE_OF(s->n, 3) >> 5);
+    sha512_block(s->h, s->buf);
+    for (i = 0; i < 64; ++i) dig[i] = ((uint8_t *)s->h)[(i & ~7U) + 7 - (i & 7)];
+}
+
+void sha512_bytes(const uint8_t *p, uint32_t n, uint8_t *dig)
+{
+    struct sha512 s;
+    sha512_begin(&s);
+    sha512_add(&s, p, n);
+    sha512_end(&s, dig);
+}
+
 static void block(uint8_t algo, uint32_t *st, const uint8_t *p)
 {
     if (algo == HS_MD5) md5_block(st, p);

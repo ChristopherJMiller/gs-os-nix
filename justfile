@@ -118,6 +118,12 @@ show-vectors:
 sig-vectors:
     nix shell --inputs-from . nixpkgs#openssl -c python3 scripts/gen-sig-vectors.py tests/sig
 
+# Ed25519 on the VM (docs/ED25519.md): every tests/sig/*.vec through
+# `a2min --sig`, each held to its .exp; SIG OK or the first line that differs.
+# Variables as arguments, passed to a2min: `just sig A2MIN_NO_CARD=1`.
+sig *env: build-a2min cvm
+    env {{env}} python3 scripts/sig-test.py --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf tests/sig/*.vec
+
 # RSA-size vectors for the card's engine (docs/ED25519.md): s^65537 mod n for
 # each certificate of cache.nixos.org's chain signed by an RSA key, from the
 # committed tests/vectors/rsa/*.pem, by openssl. `--capture` fetches the

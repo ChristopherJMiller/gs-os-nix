@@ -30,10 +30,10 @@ the main segment   ORCA/C's blank segment, wherever the Loader puts it (a2min's 
                   CTAB (2 KB), CHUNK_INFO (256 × 4 B), the window table (64 sets × 2 ways × 8 B),
                   the harness block `hb` (256 B, below)
 
-further code       ORCA/C `segment "prims";` etc., twelve, each a block of its own inside
+further code       ORCA/C `segment "prims";` etc., thirteen, each a block of its own inside
 segments           one bank (a2min's first fit packs them with the main segment into
                    $02-$06): core, prims, derivation, float, json, regex, toml, hashes,
-                   gsos, front, compile, print
+                   gsos, front, compile, print, ed25519
 
 bank 0
   $0300  page 3: never written           on the IIgs it is GS/OS's and ProDOS 8's, and
@@ -115,7 +115,8 @@ one copy, or it refuses the program):
   +$00  RESULT / status / error         the harness contract (BYTECODE.md)
   +$10  DIAG                            the VM's state on error: pc, chunk, vsp, rsp, nfree, depth
   +$30  the flags, a byte each          GC_STRESS, VERB_MASK, RSET_LIMIT, RESERVE_STRESS, GSOS,
-                                        MATURE_STRESS, FRONT_MODE, PRINT; SRC_LEN (u16) at +$38
+                                        MATURE_STRESS, FRONT_MODE, PRINT; SRC_LEN (u16) at +$38,
+                                        SIG_TRACE at +$3A (a2min --sig, ED25519.md)
   +$40  STATS                           the phase counters, live (9 × u32)
   +$70  the regions' bases              9 × u32, memory.c's (room for 16)
   +$B0  the C stack's block             low and high (u16 each; plan 2)
@@ -463,7 +464,7 @@ survivors are moved back into the nursery instead.
 
 ## What stays assembly
 
-`asm { }` blocks, in the C source, for exactly three things:
+`asm { }` blocks, in the C source, for exactly four things:
 
 1. **The card's ports** — 8-bit stores to `$C0nX` with `sep #$20`; a 16-bit C
    store would write the next register too.
@@ -472,6 +473,10 @@ survivors are moved back into the nursery instead.
    would pay is unmeasured.
 3. **The dispatch loop's opcode fetch**, if measurement says the C version is
    slower than a `jmp (table,x)`; until measured, it is a `switch`.
+4. **Ed25519's field multiply, a row at a time** (`ed25519.c` `mac`): sixteen
+   16 x 16-bit products by shift-and-add, added in. C's would be `~UMUL4`, a
+   main-segment routine bank-gate refuses, and the row is 93% of a check
+   (ED25519.md "On the 65816").
 
 Everything else is C. The port is a translation, not a redesign: each `op_*`
 routine in the assembly becomes a `case`, each helper a function with the same
@@ -517,6 +522,11 @@ target/vm/c/
   gsos.c      pathExists, readFile, readFileType, readDir, hashFile, getEnv
               through GS/OS's stack entry, Nix's symlink walk on the scratch bank
               (GSOS.md) -- segment "gsos", in bank 9 after hashes
+  ed25519.c   ed25519_verify, libsodium's check of a signature (ED25519.md): the
+              byte rules, k = SHA-512(R || A || M) mod L, and the curve on the CPU
+              in 16-bit limbs, the multiply an asm shift-and-add: about 389
+              million cycles a check with no card (a2min, 2026-12-06); and a2min
+              --sig's front mode (FRONT_SIG, test only) -- segment "ed25519"
 ```
 
 Each is a segment of the load file, placed by the Loader where the Memory

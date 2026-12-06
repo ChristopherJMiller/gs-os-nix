@@ -26,3 +26,4 @@ lower.c
 compile.c
 print.c
 repl.c
+ed25519.c

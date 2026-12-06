@@ -31,6 +31,13 @@
 #             them catch every mature mutation in it (measured: each mutation
 #             against every fixture), because the mode costs ~6x GC stress.
 #
+# The signature check (ed25519.c) runs in no fixture: its mutations
+# (mutate_sig) are held instead to SIG_LINES of tests/sig/*.vec through
+# `a2min --sig` with no card (docs/ED25519.md) -- a line for each of
+# libsodium's rules, and the plan's Review Focus 1-4: SHA-512's padding
+# boundary as R || A || M meets it, S at L, R = p + 2, ok and fail
+# interleaved. 19 lines, 10 of them reaching the curve: ~40 s a run.
+#
 # PLAIN_FIXTURES run in no mode that collects at a period: they exist to show
 # a plain run, and under period stress they pass the budget below (measured:
 # eval-okay-mature-collection, 139M cycles plain and over 500M at period 2).
@@ -61,6 +68,13 @@ applies() {
     case $1 in mature:*) case " $(echo $MATURE_FIXTURES) " in *" $2 "*) return 0 ;; *) return 1 ;; esac ;; esac
     return 0
 }
+# b01: S = L - 1, canonical; b03: R's bit 255; b04: SHA-512's input spills
+# into a block of padding (240 bytes), and -A; b06: A with no x; b08: R = p +
+# 2, not on the list; b25-b27: S + L, L, a top bit; b30, b31: the lists;
+# b51: A = p (both rules, the first wins); b58: A = p + 2; speccheck-3: mixed
+# order, valid; -8 and -10: "negative zero", R and A
+SIG_LINES="b01-ok-112 b01-s-L-1 b03-ok-175 b03-r-sign b04-ok-176 b04-a-neg b06-a-y2 b08-ok-122 b08-r-p+2
+b25-s+L b26-s-L b27-s-top20 b30-r-small0 b31-a-small0 b51-a-small5 b58-a-p+2 speccheck-3 speccheck-8 speccheck-10"
 SRCS=$(grep -v '^#' target/vm/c/SOURCES)           # link order: main.c first
 WORK=$(mktemp -d)
 BUDGET=500000000
@@ -82,6 +96,19 @@ cp target/vm/c/*.h "$WORK/orig/"                   # vm.h, opcodes.h, prims.h, .
 for t in $FIXTURES; do
     "$NBC" "tests/fixtures/$t.nix" -o "$WORK/$t.nbc" || { echo "cannot compile $t" >&2; exit 1; }
 done
+# SIG_LINES, in their files' order, and their verdicts
+: > "$WORK/sig.vec"; : > "$WORK/sig.exp"
+for v in tests/sig/*.vec; do
+    paste -d '\n' <(grep -v '^#' "$v") "${v%.vec}.exp" | paste - - | while IFS=$'\t' read -r line verdict; do
+        case " $(echo $SIG_LINES) " in *" ${line%% *} "*) echo "$line" >> "$WORK/sig.vec"; echo "$verdict" >> "$WORK/sig.exp" ;; esac
+    done
+done
+[ "$(wc -l < "$WORK/sig.exp")" -eq "$(echo $SIG_LINES | wc -w)" ] || { echo "SIG_LINES: a label not in tests/sig" >&2; exit 1; }
+
+# The Ed25519 lines with no card: 0 if every verdict is the .exp's
+sig_ok() {
+    A2MIN_NO_CARD=1 "$A2MIN" --sig "$WORK/cvm.omf" "$WORK/sig.vec" 2>/dev/null | cmp -s - "$WORK/sig.exp"
+}
 
 # One fixture in one mode: 0 if the VM gives the right answer.
 run_one() {
@@ -144,6 +171,7 @@ baseline() {
 "
     done
     ORDER=$(printf '%s' "$costs" | sort -n | cut -d' ' -f2 | tr '\n' ' ')
+    sig_ok || return 1
     return 0
 }
 
@@ -187,6 +215,26 @@ mutate() {
         2) printf '  %-52s DID NOT BUILD -- fix the mutation\n' "$name"; fail=$((fail + 1)) ;;
         *) printf '  %-52s caught\n' "$name"; pass=$((pass + 1)) ;;
     esac
+}
+
+# mutate_sig <name> <file> <sed-expression>: as mutate, held to the Ed25519
+# lines instead of the fixtures
+mutate_sig() {
+    local name="$1" file="$2" expr="$3"
+    case "$name" in *"${MUTATION_ONLY:-}"*) ;; *) return ;; esac
+    fresh
+    sed -i "$expr" "$WORK/src/$file"
+    if cmp -s "$WORK/orig/$file" "$WORK/src/$file"; then
+        printf '  %-52s PATTERN MISS -- update this script\n' "$name"
+        fail=$((fail + 1)); return
+    fi
+    if ! build "$file"; then
+        printf '  %-52s DID NOT BUILD -- fix the mutation\n' "$name"; fail=$((fail + 1))
+    elif sig_ok; then
+        printf '  %-52s SURVIVED -- the test is decorative!\n' "$name"; fail=$((fail + 1))
+    else
+        printf '  %-52s caught\n' "$name"; pass=$((pass + 1))
+    fi
 }
 
 echo "=== mutation testing the collector (remembered set, object sizes, reserves) ==="
@@ -1167,6 +1215,35 @@ mutate "slots: an ID of \$A2 taken for the card" card.c \
 mutate "slots: each slot tested against its neighbour's bit" card.c \
        's/^    for (slot_x = 0x70, bit = 0x80; /    for (slot_x = 0x70, bit = 0x40; /'
 
+# The signature check (ed25519.c, ED25519.md): each of libsodium's rules, and
+# what the arithmetic must get right -- held to SIG_LINES (above).
+mutate_sig "ed25519: S's canonicity test removed" ed25519.c \
+       '/^    if (!s_canonical(sig + 32)) return ED_S_NONCANONICAL;$/d'
+mutate_sig "ed25519: the R list skipped" ed25519.c \
+       '/^    if (small_order(sig)) return ED_R_SMALL;$/d'
+mutate_sig "ed25519: A's canonicity test removed" ed25519.c \
+       '/^    if (!a_canonical(A)) return ED_A_NONCANONICAL;$/d'
+mutate_sig "ed25519: the A list skipped" ed25519.c \
+       '/^    if (small_order(A)) return ED_A_SMALL;$/d'
+mutate_sig "ed25519: a non-square accepted as A" ed25519.c \
+       '/^        if (!fe_iszero(chk)) return 0;$/d'
+mutate_sig "ed25519: A, not -A, decoded" ed25519.c \
+       's/^    if (fe_isneg(h->X) == (s\[31\] >> 7)) {$/    if (fe_isneg(h->X) != (s[31] >> 7)) {/'
+# The sign bit: left out of R', a valid signature whose R has it set is
+# refused (b08-ok-122). Masked out of the compare instead -- y alone compared,
+# so -R' would pass -- it SURVIVES every line of tests/sig (measured, all
+# 143): flipping R's top bit changes k as well, so no line's R differs from
+# its R' in that bit alone. Such a line needs S solved for the flipped R with
+# the secret key, and the vectors' generators have no secret and no curve.
+mutate_sig "ed25519: the sign bit left out of R'" ed25519.c \
+       '/^    w->e\[31\] |= (uint8_t)(fe_isneg(w->t.X) << 7);$/d'
+mutate_sig "ed25519: SHA-512's last block dropped" hashes.c \
+       '/^    s->buf\[123\] = /{n;/^    sha512_block(s->h, s->buf);$/d}'
+mutate_sig "ed25519: SHA-512's block of padding dropped" hashes.c \
+       's/^    if (fill > 112) {$/    if (0) {/'
+mutate_sig "ed25519: the reduction mod L skipped" ed25519.c \
+       's/^            if (sc_ge_l(r))$/            if (0)/'
+
 # The printer (print.c, COMPILER.md "Stage 4"): A2MIN_PRINT=1 holds what the VM
 # prints to what a2min prints, in every mode; eval-okay-print-rules shows each
 # rule in its answer.
@@ -1194,4 +1271,4 @@ mutate "the printer cuts a string at its first block" print.c \
 echo
 echo "$pass mutations caught, $fail not caught"
 [ "$fail" -eq 0 ] || exit 1
-echo "MUTATION PASS: every broken collector, derivation, float, attribute-name, primop, JSON, XML, TOML, regex, position, hash, GS/OS, file and printer rule is caught by the fixtures"
+echo "MUTATION PASS: every broken collector, derivation, float, attribute-name, primop, JSON, XML, TOML, regex, position, hash, GS/OS, file and printer rule is caught by the fixtures, and every broken signature rule above by the Ed25519 vectors"

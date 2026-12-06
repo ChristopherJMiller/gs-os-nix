@@ -43,7 +43,7 @@
 struct harness {
     uint8_t io[0x34];       /* RESULT $00, DIAG $10, STAT $20, flags $30-$33 */
     uint8_t dflt[4];        /* $34 GSOS, $35 MATURE_STRESS, $36 FRONT_MODE, $37 PRINT */
-    uint8_t more[0xA8];     /* $38 SRC_LEN, $40 STATS, $70 HB_REGION, $B0 HB_STACK_* */
+    uint8_t more[0xA8];     /* $38 SRC_LEN, $3A SIG_TRACE, $40 STATS, $70 HB_REGION, $B0 HB_STACK_* */
     char    sig[8];         /* $E0 "A2NIXHB1" */
     uint8_t rest[0x18];
 };
@@ -106,9 +106,11 @@ extern struct harness hb;
                                        the source's tokens, FRONT_CST its syntax tree,
                                        FRONT_AST its AST, FRONT_COMPILE its image;
                                        FRONT_RUN compiles it and runs the image;
-                                       FRONT_REPL reads it a line at a time
+                                       FRONT_REPL reads it a line at a time;
+                                       FRONT_SIG reads Ed25519 vectors
                                        (COMPILER.md, a2min --lex, --cst, --ast,
-                                       --compile, --run-nix and --repl) */
+                                       --compile, --run-nix and --repl;
+                                       ED25519.md, a2min --sig) */
 #define FRONT_LEX        1
 #define FRONT_CST        2
 #define FRONT_AST        3
@@ -116,9 +118,15 @@ extern struct harness hb;
 #define FRONT_RUN        5
 #define FRONT_REPL       6          /* M3: lines read from standard input, each compiled,
                                        run and printed (repl.c) */
-#define PRINT_ADDR       HB_AT(0x37)   /* a2min sets it: the VM prints its answer to standard
+#define FRONT_SIG        7          /* test only: Ed25519 vectors from standard input, a
+                                       line each, checked by ed25519_verify and the
+                                       verdicts printed (ed25519.c sig_front) */
+#define PRINT_ADDR      HB_AT(0x37)   /* a2min sets it: the VM prints its answer to standard
                                        output itself, as a2min does (print.c) */
 #define SRC_LEN_ADDR     HB_AT(0x38)   /* a2min sets it: the source's length (u16), at SRC_BASE */
+#define SIG_TRACE_ADDR   HB_AT(0x3A)   /* a2min sets it (A2MIN_SIG_TRACE=1): FRONT_SIG also
+                                       prints what each check that reached the arithmetic
+                                       gave it -- A, R, S and k (ed25519.c) */
 #define MATURE_STRESS_ADDR HB_AT(0x35) /* a2min sets it: k, and every k-th promotion is followed
                                        by a collection of mature space, needed or not -- with
                                        GC stress, every fixture tests the moving collector */
