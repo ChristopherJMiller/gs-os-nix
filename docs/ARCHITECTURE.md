@@ -163,6 +163,7 @@ current as modules land, since a budget that drifts from reality is worse than n
 | `keycam` (32-wide CAM) | 1400 | 0 | measured — combinational |
 | `alu64` (sequential mul/div) | 1462 | 336 | measured — the ~1.5k estimate held |
 | Cheney collector (inside the card's engine) | ~800 | ~380 | measured by difference |
+| `mmengine` (modular arithmetic to 4096 bits; not yet in the card) | 1454 | 672 | measured — also 3 MULT18X18D, 11 DP16KD; placed alone 1940 LUT4, 66.05 MHz ([ED25519.md](ED25519.md)) |
 | **`a2nix_card`** (whole card, incl. above) | **11213** | **6052** | measured, L3 complete |
 
 The whole card is **11213 LUT4 of a 25F's ~24k (47%)**. The CAM is the expensive

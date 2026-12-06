@@ -116,8 +116,8 @@
 
       # Every RTL module, in dependency order.
       rtlSources = "rtl/sha256_core.v rtl/sha256.v rtl/storepath.v rtl/keycam.v rtl/alu64.v"
-        + " rtl/a2nix_card.v";
-      rtlTops = [ "sha256_core" "sha256" "storepath" "keycam" "alu64" "a2nix_card" ];
+        + " rtl/mmengine.v rtl/a2nix_card.v";
+      rtlTops = [ "sha256_core" "sha256" "storepath" "keycam" "alu64" "mmengine" "a2nix_card" ];
       # The hardware side (docs/HARDWARE.md): the .#hw shell, its checks and packages.
       hw = import ./nix/hw.nix;
     in
@@ -856,6 +856,36 @@
             grep -q "REGRESS PASS" "$out"
           '';
 
+        # The card's modular-arithmetic engine alone (docs/ED25519.md "The
+        # engine"; `just test-mm`): every Ed25519 check that reaches the
+        # arithmetic (tests/vectors/mm-ed25519.txt) through program 0, and the
+        # RSA-2048 and RSA-4096 signatures of cache.nixos.org's chain through
+        # program 1, so the engine is general and not quietly 255-bit only.
+        test-mm = pkgs.runCommandCC "check-test-mm"
+          { nativeBuildInputs = [ pkgs.verilator pkgs.python3 ]; }
+          ''
+            cp -r ${self}/rtl ${self}/sim ${self}/tests .
+            chmod -R +w .
+            verilator --cc --exe --build -j $NIX_BUILD_CORES \
+              -Irtl --top-module mmengine \
+              -Wall -Wno-DECLFILENAME \
+              --Mdir build -o mm_test \
+              rtl/mmengine.v sim/mm_main.cpp
+            ./build/mm_test tests/vectors/mm-ed25519.txt tests/vectors/rsa.txt | tee "$out"
+            grep -q "^MM OK" "$out"
+          '';
+
+        # The engine's ROM (rtl/mm/rom.vh) is a fresh assembly of its programs
+        # (rtl/mm/*.mm, scripts/mmasm.py; `just mm-rom`): neither is edited alone.
+        mm-rom = pkgs.runCommand "check-mm-rom"
+          { nativeBuildInputs = [ pkgs.python3 ]; }
+          ''
+            cp -r ${self}/rtl ${self}/scripts .
+            chmod -R +w .
+            python3 scripts/mmasm.py | tee "$out"
+            grep -q "^MM ROM OK" "$out"
+          '';
+
         # Prove the regression suite can actually FAIL, by reintroducing each fixed
         # bug and asserting it is caught. Without this, the suite above could rot into
         # decoration -- which already happened once: R4's first two mutations both
@@ -898,7 +928,7 @@
             # MULTITOP, and per-module linting is stricter anyway.
             for top in ${nixpkgs.lib.concatStringsSep " " rtlTops}; do
               echo "=== lint $top ==="
-              verilator --lint-only -Wall -Wno-DECLFILENAME \
+              verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl \
                 --top-module "$top" ${rtlSources}
             done
             echo "rtl lint clean" > "$out"

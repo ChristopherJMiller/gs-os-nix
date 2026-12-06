@@ -9,8 +9,8 @@
 #   just check      full flake check: parity, lint, synth
 #   just resume     print where the project stands
 
-RTL := "rtl/sha256_core.v rtl/sha256.v rtl/storepath.v rtl/keycam.v rtl/alu64.v rtl/a2nix_card.v"
-TOPS := "sha256_core sha256 storepath keycam alu64 a2nix_card"
+RTL := "rtl/sha256_core.v rtl/sha256.v rtl/storepath.v rtl/keycam.v rtl/alu64.v rtl/mmengine.v rtl/a2nix_card.v"
+TOPS := "sha256_core sha256 storepath keycam alu64 mmengine a2nix_card"
 VECTORS := "tests/vectors/l1.txt"
 SIM_DIR := "sim/build"
 CARD_DIR := "sim/build_card"
@@ -40,7 +40,7 @@ lint:
     set -euo pipefail
     for top in {{TOPS}}; do
         echo "=== lint $top ==="
-        verilator --lint-only -Wall -Wno-DECLFILENAME --top-module "$top" {{RTL}}
+        verilator --lint-only -Wall -Wno-DECLFILENAME -Irtl --top-module "$top" {{RTL}}
     done
     echo "lint clean"
 
@@ -123,6 +123,13 @@ sig-vectors:
 # Variables as arguments, passed to a2min: `just sig A2MIN_NO_CARD=1`.
 sig *env: build-a2min cvm
     env {{env}} python3 scripts/sig-test.py --a2min ./sim/build_a2min/a2min --vm target/build/cvm.omf tests/sig/*.vec
+
+# The card engine's Ed25519 vectors (docs/ED25519.md "The engine"): every line
+# of tests/sig/*.vec that reaches the arithmetic, its A, R, S and k as the VM
+# traces them (no card) and its .exp verdict, then three k = 0 lines on RFC
+# 8032's B. Writes tests/vectors/mm-ed25519.txt; 7-9 minutes.
+mm-vectors: build-a2min cvm
+    ./scripts/gen-mm-vectors.sh ./sim/build_a2min/a2min target/build/cvm.omf
 
 # RSA-size vectors for the card's engine (docs/ED25519.md): s^65537 mod n for
 # each certificate of cache.nixos.org's chain signed by an RSA key, from the
@@ -531,6 +538,28 @@ synth top="sha256":
 # Report LUT/FF usage per module. Keep the table in ARCHITECTURE.md in sync with this.
 area *tops:
     ./scripts/area.sh {{tops}}
+
+# Place and route one top on the LFE5U-25F-6BG256C (HW-8's measurement):
+# placed LUT4, FF, Fmax at seed 1, and DSP and block RAM.
+place top="a2nix_card":
+    ./scripts/place.sh {{top}}
+
+# --- The modular-arithmetic engine (docs/ED25519.md "The engine") ------------
+
+# The engine alone, Verilated: every Ed25519 vector through program 0, every
+# RSA line through program 1; MM OK, or the first that differs.
+test-mm:
+    verilator --cc --exe --build -j 0 \
+        -Irtl --top-module mmengine \
+        -Wall -Wno-DECLFILENAME \
+        --Mdir sim/build_mm -o mm_test \
+        rtl/mmengine.v sim/mm_main.cpp
+    ./sim/build_mm/mm_test tests/vectors/mm-ed25519.txt tests/vectors/rsa.txt
+
+# The engine's programs (rtl/mm/*.mm) against the committed rtl/mm/rom.vh:
+# fails if a fresh assembly differs. `just mm-rom --write` assembles them.
+mm-rom *flags:
+    python3 scripts/mmasm.py {{flags}}
 
 # --- Waveforms ---------------------------------------------------------------
 

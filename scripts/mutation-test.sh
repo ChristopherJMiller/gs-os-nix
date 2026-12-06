@@ -16,13 +16,14 @@ WORK=$(mktemp -d)
 cp -r rtl sim tests "$WORK/"
 cd "$WORK" || exit 1
 
-FILES=(rtl/a2nix_card.v rtl/sha256.v rtl/sha256_core.v rtl/storepath.v rtl/keycam.v rtl/alu64.v)
+FILES=(rtl/a2nix_card.v rtl/sha256.v rtl/sha256_core.v rtl/storepath.v rtl/keycam.v rtl/alu64.v rtl/mmengine.v)
 BACKUP_DIR=$(mktemp -d)
 restore() { for f in "${FILES[@]}"; do cp "$BACKUP_DIR/$(basename "$f")" "$f"; done; }
 trap 'rm -rf "$BACKUP_DIR" "$WORK"' EXIT
 for f in "${FILES[@]}"; do cp "$f" "$BACKUP_DIR/$(basename "$f")"; done
 
 DIR=sim/build_mutation
+MMDIR=sim/build_mutation_mm
 pass=0
 fail=0
 
@@ -36,13 +37,25 @@ run_suite() {
     ./"$DIR"/regress > /dev/null 2>&1
 }
 
-# mutate <name> <file> <sed-expression>
-#   Applies the mutation, expects the suite to FAIL, then reverts.
+# The modular-arithmetic engine's own suite (`just test-mm`): every Ed25519
+# vector through program 0, every RSA line through program 1.
+run_mm() {
+    rm -rf "$MMDIR"
+    verilator --cc --exe --build -j 0 -Irtl --top-module mmengine \
+        -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+        --Mdir "$MMDIR" -o mm_test \
+        rtl/mmengine.v sim/mm_main.cpp > /dev/null 2>&1 || return 2
+    ./"$MMDIR"/mm_test tests/vectors/mm-ed25519.txt tests/vectors/rsa.txt > "$MMDIR/out.txt" 2>&1
+}
+
+# mutate <name> <file> <sed-expression> [suite]
+#   Applies the mutation, expects the suite (run_suite, or the one named) to
+#   FAIL, then reverts.
 #
 # A pattern that does not match counts as a FAILURE, not a skip: a silently inert
 # mutation would report "caught" forever while testing nothing.
 mutate() {
-    local name="$1" file="$2" expr="$3"
+    local name="$1" file="$2" expr="$3" suite="${4:-run_suite}"
     restore
     sed -i "$expr" "$file"
 
@@ -53,7 +66,7 @@ mutate() {
         return
     fi
 
-    run_suite
+    "$suite"
     local rc=$?
     restore
 
@@ -76,7 +89,12 @@ if [ $? -ne 0 ]; then
     echo "  BASELINE FAILED -- fix the card before mutation testing." >&2
     exit 1
 fi
-echo "  baseline passes"
+run_mm
+if [ $? -ne 0 ]; then
+    echo "  BASELINE FAILED -- fix the engine (just test-mm) before mutation testing." >&2
+    exit 1
+fi
+echo "  baseline passes (and the engine's)"
 echo
 echo "Each mutation reintroduces a real bug; the suite must catch it."
 
@@ -246,6 +264,34 @@ mutate "GEOMETRY reports a fixed 512 KB" rtl/a2nix_card.v \
 # into the middle of half A, over live objects.
 mutate "half B starts at a fixed 512 KB" rtl/a2nix_card.v \
        's/wire       \[31:0\] space_b    = space_size + 32'"'"'h10;/wire       [31:0] space_b    = 32'"'"'h0008_0010;/'
+
+# MM: the modular-arithmetic engine (rtl/mmengine.v), each caught by
+# `just test-mm`'s vectors.
+
+# Montgomery's product without its last step: t < 2N is left as it is, so
+# numbers creep past N and out of their words.
+mutate "MM Montgomery's final subtraction dropped" rtl/mmengine.v \
+       's|                                state <= S_RED;           // Montgomery.s last step: t < 2N, so N at most once|                                state <= S_SEL;|' run_mm
+
+# The loop over the scalars' bits stops before bit 0. (Short at the top
+# instead it would survive: S and k are below L < 2^253, so bits 253-255 are
+# always clear and dropping one changes nothing -- no input kills that.)
+mutate "MM the scalar loop one bit short" rtl/mmengine.v \
+       's/                        OP_LOOPI: if (ireg != 12.d0) begin/                        OP_LOOPI: if (ireg > 12'"'"'d1) begin/' run_mm
+
+# EQ blind to the top bit of the last word: R's sign bit. No host-made vector
+# has an R that differs from R' only there (ED25519.md "What no vector
+# holds"); the three k = 0 lines on RFC 8032's B do, and must catch it.
+mutate "MM the compare ignores R's sign bit" rtl/mmengine.v \
+       's/                        eq_acc <= eq_acc | (px ^ py);/                        eq_acc <= eq_acc | ((px ^ py) \& {pj_d != nw_m1, 15'"'"'h7fff});/' run_mm
+
+# Every number 16 words, whatever the program sets: Ed25519 still passes, so
+# only the RSA lines can catch it.
+mutate "MM the operand width stuck at 16 words" rtl/mmengine.v \
+       's/                        OP_WIDTHR: nw <= qa\[8:0\];/                        OP_WIDTHR: nw <= 9'"'"'d16;/' run_mm
+
+mutate "MM the verdict forced to 0" rtl/mmengine.v \
+       's/                        OP_VERD: verdict_r <= ir\[7:0\];/                        OP_VERD: verdict_r <= 8'"'"'d0;/' run_mm
 
 echo
 echo "$pass mutations caught, $fail not caught"
