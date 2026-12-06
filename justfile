@@ -110,6 +110,21 @@ vectors:
 show-vectors:
     @awk '/^SP/ {print "  " $4}' {{VECTORS}}
 
+# Ed25519 vectors judged by the host's own nix (docs/ED25519.md): a throwaway
+# key signs toFile paths, `nix store verify` gives every line's verdict, the
+# secret is deleted. Writes tests/sig/host.vec and host.exp; fails if a
+# verdict is not the one the line was built to have. openssl from flake.lock's
+# nixpkgs checks each valid line's message.
+sig-vectors:
+    nix shell --inputs-from . nixpkgs#openssl -c python3 scripts/gen-sig-vectors.py tests/sig
+
+# RSA-size vectors for the card's engine (docs/ED25519.md): s^65537 mod n for
+# each certificate of cache.nixos.org's chain signed by an RSA key, from the
+# committed tests/vectors/rsa/*.pem, by openssl. `--capture` fetches the
+# chain again (network) before.
+rsa-vectors *flags:
+    nix shell --inputs-from . nixpkgs#openssl -c ./scripts/gen-rsa-vectors.sh {{flags}}
+
 # --- 65816 target ------------------------------------------------------------
 
 # Assemble the store-path demo to a raw binary loaded at $2000.

@@ -153,6 +153,17 @@ Marinetti (pure 65c816 TCP/IP) over Uthernet II.
 
 `git+https` flake inputs would still want real TLS, and remain out of scope.
 
+**Amended 2026-12-06: "no TLS" means a cache on the owner's network.**
+cache.nixos.org now answers plain HTTP with `301` to HTTPS (measured
+2026-12-06), so the plain-HTTP cache the IIgs reaches is one on Chris's own
+network (D35). What makes a download trustworthy is unchanged: the narinfo's
+Ed25519 signature and the NAR's SHA-256, checked on the IIgs whatever carried
+them. TLS on the card is the planned next step, its key exchange (X25519) and
+its RSA checks (cache.nixos.org's Let's Encrypt chain, RSA-2048 and -4096) as
+programs on the card's modular-arithmetic engine (D35), not a second unit.
+Marinetti stays the transport, over the original Uthernet (CS8900A) on MAME
+and the Uthernet II on a real IIgs.
+
 ---
 
 ## D10 — ECP5, not ice40
@@ -909,3 +920,46 @@ The calls plan 2 made where the spec left them open
 What it cost, measured: bench went from 208,792,140 cycles to 207,244,149
 (-0.74%) across the regions, the stack, the card and the launch; the main
 segment -- bank 0's, until the launch -- is 16,437 bytes.
+
+## D35 — Substitution starts as `:b`, from a cache on the LAN, checked exactly as libsodium checks
+
+**Decided 2026-12-06 by Chris**, approving the cache-substitution design
+(`docs/superpowers/specs/2026-12-06-cache-substitution-design.md`); each
+point is one of his answers in its brainstorm.
+
+1. **`:b <expr>` in the REPL** is the first networking feature: force a
+   derivation and substitute each of its outputs from the configured cache
+   instead of building it. Rejected for now: fetching a store path with no
+   evaluation, and substitution during evaluation (import from derivation).
+2. **A plain-HTTP cache on the owner's own network** (D9 amended), reached
+   through **Marinetti** over an Uthernet. Rejected: TLS now (the next
+   step), the Uthernet II's W5100 driven directly (no MAME model of it), and
+   Ethernet on the card (a change to hardware rev A, and a TCP/IP stack on
+   the card).
+3. **NARs kept whole and uncompressed**: the cache serves
+   `Compression: none` (anything else is `E_UNSUP`) and a NAR is one file,
+   not unpacked -- the store and its FST are not part of this. Safe because
+   the signature covers the fingerprint (`NarHash`, `NarSize`), not the file
+   served.
+4. **Valid means libsodium's `crypto_sign_verify_detached`**, the version
+   the host's Nix links, on every input, malformed ones included: the rules
+   and their order are `docs/ED25519.md`'s. A path is never accepted without
+   a valid signature from a trusted key; nothing skips the check, and a card
+   error is never a pass.
+5. **The card's engine is general**: Montgomery arithmetic modulo any odd
+   modulus up to 4096 bits, run by programs from a ROM. `ED25519_VERIFY`
+   (`$70`) is its first program; X25519 and RSA public-key operations,
+   TLS's, are later ones, and RSA-2048 and -4096 vectors prove the
+   generality now. Rejected: arithmetic for 2^255 - 19 only (smaller, but a
+   second unit at TLS), a field unit the 65816 drives step by step (tens of
+   thousands of bus accesses a check), and a RISC-V core (a second
+   toolchain, and a programmable card). The 65816 applies libsodium's byte
+   rules and reduces SHA-512(R || A || M) mod L; the card decodes A,
+   computes [S]B - [k]A and compares (ED25519.md, "Who computes what").
+6. **With no card, the 65816 checks the signature itself**, in C, in a
+   segment of its own; its speed is measured, not promised.
+7. **If the card outgrows the LFE5U-25F with the board logic, LOOKUP and
+   `keycam.v` go first** (~1.4k LUT4, 1,024 flops and the slowest path); if
+   it still does not fit, the question returns to Chris (the 45F, or a
+   slower engine). The placed count decides: until the board logic is
+   measured, nothing is deleted.

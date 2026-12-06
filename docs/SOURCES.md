@@ -94,3 +94,21 @@ crate is `rnix` 0.14.0 (MIT), pinned in `tools/nbc/Cargo.lock`.
 | The scoreboard corpus | tvix, `eval/src/tests/`, commit `9fbca101331eecbf5c1cd44861f3d24aff101b82`: <https://github.com/tvlfyi/tvix> (mirror of `code.tvl.fyi/depot`), GPL-3.0, vendored with its licence in `tests/corpus/tvix/` |
 | `derivation.nix` | Nix 2.34.8, `src/libexpr/primops/derivation.nix`, LGPL-2.1, embedded in `tools/nbc/src/derivation.nix`: <https://github.com/NixOS/nix> |
 | Ground truth | Every `.exp` is the output of the host's `nix-instantiate --eval --strict` (Nix 2.34.8; the fixed-output fixtures, 2.34.9, whose source -- `github:NixOS/nix/2.34.9`, `sha256-ZJwg/qG4M1Impy774HKMZ3Hsq7vlBJy7sXl1fI9QDXI=` -- the rules in DERIVATION.md "Fixed outputs" were read from), and every store-path vector came from the real `nix` binary (D7) |
+
+## Signatures: libsodium's rules and the vectors that hold them
+
+`docs/ED25519.md` is read from libsodium's source; the vectors in
+`tests/sig/` and `tests/vectors/rsa*` come from the host's own tools or a
+published set (D7). Nothing here is vendored but the vectors and the public
+certificates.
+
+| | |
+|---|---|
+| The rules | libsodium 1.0.22-unstable-2026-04-09, the one in the closure of the host's `nix` 2.34.9 (nixpkgs' package): `github:jedisct1/libsodium`, rev `77e1ce5d6dee871c49ef211222ba18ef0c486bda`, `sha256-k8u7iNqvjLA0PptbneDyE8zCtutJlV2LirrRb41tmBY=` (unpacked), ISC. Read: `src/libsodium/crypto_sign/ed25519/ref10/open.c`, `src/libsodium/crypto_core/ed25519/ref10/ed25519_ref10.c` (the small-order list and L, copied as data into ED25519.md and `scripts/gen-sig-vectors.py`), `test/default/core_ed25519.c` (whether two points decode) |
+| What Nix signs and checks | Nix 2.34.9 (above): `src/libstore/path-info.cc` (`fingerprint`, `checkSignatures`), `src/libutil/signature/local-keys.cc`, `src/nix/verify.cc` |
+| `tests/sig/host.*` | The host's `nix` 2.34.9: made and judged by `just sig-vectors` with a key generated for the run and deleted after signing; the host's openssl checks each valid line's message |
+| RFC 8032, section 7.1 | <https://www.rfc-editor.org/rfc/rfc8032.txt>, `sha256-7WNlf/OJMBKCsWmwq96bXdLH5NUk/fpdpv8wlPyTxMM=` (flat). TESTs 1, 2, 3 and 1024 in `tests/sig/published.vec`. (c) 2017 IETF Trust and the authors, under BCP 78 and the IETF Trust's Legal Provisions. Search terms: `RFC 8032`, `Edwards-Curve Digital Signature Algorithm`, `Ed25519 test vectors` |
+| ed25519-speccheck | <https://github.com/novifinancial/ed25519-speccheck>, commit `65519336fda78a3d016e947df6d82848aca0c9da`: `cases.json` `sha256-COR6NtmurSiGZJMFBVhPNT//ETq4VPKADbHk9bNUBFA=`, `README.md` (its results table, the LibSodium row) `sha256-iu+gHUIXx3tztj2rsL+5jQdd1Vk6iAJe5ZITyvc35lw=` (flat). Apache-2.0. The paper: Chalkias, Garillot, Nikolaenko, "Taming the many EdDSAs", SSR 2020, <https://eprint.iacr.org/2020/1244>. Search terms: `ed25519-speccheck`, `Taming the many EdDSAs`, `novifinancial` |
+| Regenerating `published.*` | fetch the three files above, then `nix shell --inputs-from . nixpkgs#openssl -c python3 scripts/gen-sig-vectors.py --published rfc8032.txt cases.json README.md` |
+| `tests/vectors/rsa/` | cache.nixos.org's certificate chain as it served it on 2026-12-06 (`openssl s_client -showcerts`): public certificates. Its root, ISRG Root X1, from the `cacert` of flake.lock's nixpkgs (nss-cacert 3.126, Mozilla's CA list, MPL-2.0) |
+| openssl | 3.6.4, from flake.lock's nixpkgs (`nix shell --inputs-from . nixpkgs#openssl`; neither the login shell nor the devShell has one): `tests/vectors/rsa.txt`'s results, and a second opinion on every valid Ed25519 line |

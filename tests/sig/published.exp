@@ -1,0 +1,16 @@
+rfc8032-test1 ok
+rfc8032-test2 ok
+rfc8032-test3 ok
+rfc8032-test1024 ok
+speccheck-0 fail r-small-order
+speccheck-1 fail a-small-order
+speccheck-2 fail r-small-order
+speccheck-3 ok
+speccheck-4 fail mismatch
+speccheck-5 fail mismatch
+speccheck-6 fail s-noncanonical
+speccheck-7 fail s-noncanonical
+speccheck-8 fail r-small-order
+speccheck-9 fail r-small-order
+speccheck-10 fail a-small-order
+speccheck-11 fail a-small-order
