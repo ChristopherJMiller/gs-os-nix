@@ -125,3 +125,8 @@ b61-a-p+18 fail a-noncanonical
 b62-ok-275 ok
 b62-a-p+9-sign fail a-noncanonical
 b63-ok-278 ok
+key2-b00-ok-111 ok
+key2-b00-msg-bit fail mismatch
+key2-b03-ok-175 ok
+key2-b03-a-neg fail mismatch
+key2-b04-ok-176 ok

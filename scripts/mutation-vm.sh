@@ -36,7 +36,8 @@
 # `a2min --sig` with no card (docs/ED25519.md) -- a line for each of
 # libsodium's rules, and the plan's Review Focus 1-4: SHA-512's padding
 # boundary as R || A || M meets it, S at L, R = p + 2, ok and fail
-# interleaved. 19 lines, 10 of them reaching the curve: ~40 s a run.
+# interleaved, and a valid line from each of host.vec's two keys, whose A's
+# sign bits differ. 20 lines, 11 of them reaching the curve: ~45 s a run.
 #
 # PLAIN_FIXTURES run in no mode that collects at a period: they exist to show
 # a plain run, and under period stress they pass the budget below (measured:
@@ -71,10 +72,12 @@ applies() {
 # b01: S = L - 1, canonical; b03: R's bit 255; b04: SHA-512's input spills
 # into a block of padding (240 bytes), and -A; b06: A with no x; b08: R = p +
 # 2, not on the list; b25-b27: S + L, L, a top bit; b30, b31: the lists;
-# b51: A = p (both rules, the first wins); b58: A = p + 2; speccheck-3: mixed
-# order, valid; -8 and -10: "negative zero", R and A
+# b51: A = p (both rules, the first wins); b58: A = p + 2; key2-b00: valid,
+# the second key, A's sign bit the other way from the b-lines' key;
+# speccheck-3: mixed order, valid; -8 and -10: "negative zero", R and A
 SIG_LINES="b01-ok-112 b01-s-L-1 b03-ok-175 b03-r-sign b04-ok-176 b04-a-neg b06-a-y2 b08-ok-122 b08-r-p+2
-b25-s+L b26-s-L b27-s-top20 b30-r-small0 b31-a-small0 b51-a-small5 b58-a-p+2 speccheck-3 speccheck-8 speccheck-10"
+b25-s+L b26-s-L b27-s-top20 b30-r-small0 b31-a-small0 b51-a-small5 b58-a-p+2 key2-b00-ok-111 speccheck-3
+speccheck-8 speccheck-10"
 SRCS=$(grep -v '^#' target/vm/c/SOURCES)           # link order: main.c first
 WORK=$(mktemp -d)
 BUDGET=500000000
@@ -1229,12 +1232,20 @@ mutate_sig "ed25519: a non-square accepted as A" ed25519.c \
        '/^        if (!fe_iszero(chk)) return 0;$/d'
 mutate_sig "ed25519: A, not -A, decoded" ed25519.c \
        's/^    if (fe_isneg(h->X) == (s\[31\] >> 7)) {$/    if (fe_isneg(h->X) != (s[31] >> 7)) {/'
+# A's sign bit read as 0: every A with the bit clear still decodes right, so
+# only a valid line whose key has it set catches this -- host.vec has two
+# keys, made with opposite sign bits, and SIG_LINES one valid line of each.
+mutate_sig "ed25519: A's sign bit ignored in the decode" ed25519.c \
+       's/^    if (fe_isneg(h->X) == (s\[31\] >> 7)) {$/    if (fe_isneg(h->X) == 0) {/'
 # The sign bit: left out of R', a valid signature whose R has it set is
-# refused (b08-ok-122). Masked out of the compare instead -- y alone compared,
-# so -R' would pass -- it SURVIVES every line of tests/sig (measured, all
-# 143): flipping R's top bit changes k as well, so no line's R differs from
-# its R' in that bit alone. Such a line needs S solved for the flipped R with
-# the secret key, and the vectors' generators have no secret and no curve.
+# refused (b04-ok-176 and key2-b00-ok-111 in the vectors of 2026-12-06; the
+# keys are new each run, and about half of all R's have it). Masked out of
+# the compare instead -- y alone compared, so -R' would pass -- it SURVIVES
+# every line of tests/sig (measured, all 143 before the key2-* lines, which
+# are valid or change k): flipping R's top bit changes k as well, so no
+# line's R differs from its R' in that bit alone. Such a line needs S solved
+# for the flipped R with the secret key, and the vectors' generators have no
+# secret and no curve.
 mutate_sig "ed25519: the sign bit left out of R'" ed25519.c \
        '/^    w->e\[31\] |= (uint8_t)(fe_isneg(w->t.X) << 7);$/d'
 mutate_sig "ed25519: SHA-512's last block dropped" hashes.c \

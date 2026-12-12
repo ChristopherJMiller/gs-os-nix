@@ -6,17 +6,21 @@
 # fixed bug into the RTL, one at a time, and asserts that sim/regress_main.cpp catches
 # it. If a mutation survives, the corresponding test is decorative and must be fixed.
 #
-# Everything runs in a COPY of rtl/, sim/ and tests/ in a temporary directory, so
-# the tree is never edited. This script used to mutate rtl/*.v in place and
-# restore them from a trap -- but a SIGKILL (the low-memory reaper) skips every
-# trap, which is how scripts/mutation-vm.sh twice left a mutation behind.
+# Everything runs in a COPY of rtl/, sim/ and tests/ (and the engine's
+# assembler) in a temporary directory, so the tree is never edited. This
+# script used to mutate rtl/*.v in place and restore them from a trap -- but a
+# SIGKILL (the low-memory reaper) skips every trap, which is how
+# scripts/mutation-vm.sh twice left a mutation behind.
 set -uo pipefail
 
 WORK=$(mktemp -d)
 cp -r rtl sim tests "$WORK/"
+mkdir -p "$WORK/scripts"
+cp scripts/mmasm.py "$WORK/scripts/"
 cd "$WORK" || exit 1
 
-FILES=(rtl/a2nix_card.v rtl/sha256.v rtl/sha256_core.v rtl/storepath.v rtl/keycam.v rtl/alu64.v rtl/mmengine.v)
+FILES=(rtl/a2nix_card.v rtl/sha256.v rtl/sha256_core.v rtl/storepath.v rtl/keycam.v rtl/alu64.v rtl/mmengine.v
+       rtl/mm/ed25519_verify.mm rtl/mm/rom.vh)
 BACKUP_DIR=$(mktemp -d)
 restore() { for f in "${FILES[@]}"; do cp "$BACKUP_DIR/$(basename "$f")" "$f"; done; }
 trap 'rm -rf "$BACKUP_DIR" "$WORK"' EXIT
@@ -46,6 +50,13 @@ run_mm() {
         --Mdir "$MMDIR" -o mm_test \
         rtl/mmengine.v sim/mm_main.cpp > /dev/null 2>&1 || return 2
     ./"$MMDIR"/mm_test tests/vectors/mm-ed25519.txt tests/vectors/rsa.txt > "$MMDIR/out.txt" 2>&1
+}
+
+# The same, for a mutation of an engine program (rtl/mm/*.mm): assembled into
+# the ROM first (restore() puts the committed rom.vh back after).
+run_mm_prog() {
+    python3 scripts/mmasm.py --write > /dev/null 2>&1 || return 2
+    run_mm
 }
 
 # mutate <name> <file> <sed-expression> [suite]
@@ -292,6 +303,14 @@ mutate "MM the operand width stuck at 16 words" rtl/mmengine.v \
 
 mutate "MM the verdict forced to 0" rtl/mmengine.v \
        's/                        OP_VERD: verdict_r <= ir\[7:0\];/                        OP_VERD: verdict_r <= 8'"'"'d0;/' run_mm
+
+# Program 0 reads A's sign bit as 0 in rule 5 (both tests of it read a zero
+# register instead): every A whose sign bit is clear still decodes right. Of
+# the lines a host makes, only a valid signature by a key whose A has the bit
+# set catches it (host.vec's key2-* or b-lines, whichever key has it), and the
+# hand-made k1 lines on -B and TEST 1024's negated key always do.
+mutate "MM A's sign bit ignored in the decode" rtl/mm/ed25519_verify.mm \
+       's/BT      A, 255 /BT      ZERO, 0/' run_mm_prog
 
 echo
 echo "$pass mutations caught, $fail not caught"

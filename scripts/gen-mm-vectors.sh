@@ -13,11 +13,11 @@
 # libsodium's, through the host's nix or a published table (D7) -- and a2min's
 # own verdict must agree with it, or this fails.
 #
-# Then three lines no host can make (ED25519.md "What no vector holds"): R's
-# sign bit alone wrong. The engine takes k as an input, so k = 0 gives
-# [S]B - [0]A = [S]B, which needs no secret key, only RFC 8032's base point B
-# and the identities [1]B = B and [L - 1]B = -B (-B has B's y and the opposite
-# x, so its encoding is B's with the sign bit set).
+# Then lines no host can make (ED25519.md "What no vector holds"): R's sign bit
+# alone wrong, and A's sign bit either way (below). The engine takes k as an
+# input, so k = 0 gives [S]B - [0]A = [S]B, which needs no secret key, only
+# RFC 8032's base point B and the identities [1]B = B and [L - 1]B = -B (-B
+# has B's y and the opposite x, so its encoding is B's with the sign bit set).
 #
 # Takes 7-9 minutes (a check without the card is ~390 M cycles in a2min).
 # Usage: gen-mm-vectors.sh <a2min> <cvm.omf> [out]
@@ -97,6 +97,34 @@ ED k0-1B-encB-sign $B $B_NEG $ONE $ZERO 2
 # [L - 1]B = -B, R = enc(-B): ok.
 ED k0-L-1B-encnegB $B $B_NEG $L_1 $ZERO 0
 EOF
+
+# A's sign bit (ED25519.md "What no vector holds"): rule 5 negates the x it
+# computes by it, and a host key tests one sign. With S = 0 and k = 1,
+# [0]B - [1]A = -A, which has A's y and the other x (p - x, x not 0), so
+# enc(-A) is A's encoding with bit 255 flipped: R = that is ok, R = A itself a
+# mismatch, for any A that decodes, and no secret key. Two published points,
+# each with its sign bit as published (clear) and flipped (the point's
+# negative): RFC 8032's B (above) and RFC 8032 section 7.1 TEST 1024's public
+# key, read from tests/sig/published.vec. The decode's x before the sign
+# test is odd for B's y and even for TEST 1024's (via sqrt(-1)), so the four
+# A's take its four branches; that decides which branch a line covers, not
+# its verdict.
+T1024=$(awk '$1 == "rfc8032-test1024" { print $2 }' tests/sig/published.vec)
+[ "${#T1024}" -eq 64 ] || { echo "gen-mm-vectors: no rfc8032-test1024 in published.vec" >&2; exit 1; }
+flip255() { printf '%s%02x' "${1:0:62}" $(( 0x${1:62:2} ^ 0x80 )); }
+T1024_NEG=$(flip255 "$T1024")
+[ "$(flip255 "$B")" = "$B_NEG" ] || { echo "gen-mm-vectors: flip255 is wrong" >&2; exit 1; }
+{
+    echo "# A's sign bit, S = 0 and k = 1, so R' = -A: R = A with bit 255 flipped is ok,"
+    echo "# R = A a mismatch. A = B, -B, TEST 1024's key and its negative (RFC 8032)."
+    for pair in "B $B $B_NEG" "negB $B_NEG $B" "T1024 $T1024 $T1024_NEG" "negT1024 $T1024_NEG $T1024"; do
+        set -- $pair                                # name, A, enc(-A)
+        neg=${1#neg}
+        [ "$neg" = "$1" ] && neg="neg$1"
+        echo "ED k1-$1-enc$neg $2 $3 $ZERO $ONE 0"
+        echo "ED k1-$1-enc$1 $2 $2 $ZERO $ONE 2"
+    done
+} >> "$WORK/out"
 
 mv "$WORK/out" "$OUT"
 echo "gen-mm-vectors: $(grep -c '^ED ' "$OUT") lines in $OUT"

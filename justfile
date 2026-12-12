@@ -126,8 +126,9 @@ sig *env: build-a2min cvm
 
 # The card engine's Ed25519 vectors (docs/ED25519.md "The engine"): every line
 # of tests/sig/*.vec that reaches the arithmetic, its A, R, S and k as the VM
-# traces them (no card) and its .exp verdict, then three k = 0 lines on RFC
-# 8032's B. Writes tests/vectors/mm-ed25519.txt; 7-9 minutes.
+# traces them (no card) and its .exp verdict, then eleven made by hand from
+# RFC 8032's points: three k = 0 lines for R's sign bit, eight S = 0, k = 1
+# lines for A's. Writes tests/vectors/mm-ed25519.txt; 7-9 minutes.
 mm-vectors: build-a2min cvm
     ./scripts/gen-mm-vectors.sh ./sim/build_a2min/a2min target/build/cvm.omf
 

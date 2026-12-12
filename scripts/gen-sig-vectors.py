@@ -9,10 +9,13 @@ kinds of ground truth (D7), as scripts/gen-vectors.py has:
              by builtins.toFile, and an empty directory added by `nix store
              add`: `nix copy` puts them in a file:// cache with no compression
              and `nix store sign` signs them there; then the secret is deleted. The lines are those signatures as signed, each followed
-             by a negative that changes one thing. `nix store verify` judges
-             every line, on a narinfo carrying that line's Sig and with that
-             line's key trusted; the run fails if a verdict is not the one the
-             line was built to have. Writes OUTDIR/host.vec and host.exp.
+             by a negative that changes one thing. A second throwaway key,
+             generated until its A's sign bit (byte 31's top bit) is not the
+             first's, signs three of the paths in a cache of its own, so that
+             valid lines have A with either sign: lines key2-*.
+             `nix store verify` judges every line, on a narinfo carrying that
+             line's Sig and with that line's key trusted; the run fails if a
+             verdict is not the one the line was built to have. Writes OUTDIR/host.vec and host.exp.
 
   published  gen-sig-vectors.py --published RFC8032.TXT CASES.JSON README.MD [OUTDIR]
              RFC 8032 section 7.1's TESTs 1, 2, 3 and 1024, and the twelve cases
@@ -45,6 +48,11 @@ import tempfile
 from pathlib import Path
 
 KEY_NAME = "a2nix-test-1"
+KEY2_NAME = "a2nix-test-2"
+# The paths the second key signs (indexes into the bases), and the negative
+# after each, if any: b00 the shortest fingerprint, b03 and b04 SHA-512's
+# boundary lengths.
+KEY2_BASES = ((0, "msg-bit"), (3, "a-neg"), (4, None))
 OPENSSL = os.environ.get("OPENSSL", "openssl")
 
 # The group order and the field prime.
@@ -247,13 +255,29 @@ def gen_host(out: Path) -> int:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
-    sk = tmp / "secret-key"
-    sk.write_text(run(["nix", "key", "generate-secret", "--key-name", KEY_NAME]))
+def new_key(sk: Path, name: str) -> tuple[str, bytes]:
+    """A throwaway secret key at sk; its public key, and A."""
+    sk.write_text(run(["nix", "key", "generate-secret", "--key-name", name]))
     sk.chmod(0o600)
     pk = run(["nix", "key", "convert-secret-to-public"], input=sk.read_text()).strip()
-    key_a = base64.b64decode(pk.split(":", 1)[1])
-    assert pk.startswith(KEY_NAME + ":") and len(key_a) == 32
+    a = base64.b64decode(pk.split(":", 1)[1])
+    assert pk.startswith(name + ":") and len(a) == 32
+    return pk, a
+
+
+def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
+    sk = tmp / "secret-key"
+    pk, key_a = new_key(sk, KEY_NAME)
+    # The second key: A's sign bit the other way from the first's (rule 5
+    # negates x by it; one key alone tests one sign). Half of all keys do.
+    sk2 = tmp / "secret-key-2"
+    for _ in range(64):
+        pk2, key2_a = new_key(sk2, KEY2_NAME)
+        if key2_a[31] >> 7 != key_a[31] >> 7:
+            break
+    else:
+        print("FATAL: 64 keys, every one's sign bit the first key's", file=sys.stderr)
+        return 1
 
     # The bases, one per negative and one more to end on a valid line: the
     # empty directory, the boundary lengths, three small paths and one that
@@ -279,6 +303,11 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
     run(["nix", "copy", "--to", f"file://{cache}?compression=none", *paths])
     run(["nix", "store", "sign", "--store", f"file://{cache}", "--key-file", str(sk), *paths])
     sk.unlink()                                              # the secret is gone
+    cache2 = tmp / "cache2"
+    paths2 = [paths[i] for i, _ in KEY2_BASES]
+    run(["nix", "copy", "--to", f"file://{cache2}?compression=none", *paths2])
+    run(["nix", "store", "sign", "--store", f"file://{cache2}", "--key-file", str(sk2), *paths2])
+    sk2.unlink()                                             # the second is gone too
 
     bases = []
     for path, target in zip(paths, targets):
@@ -298,7 +327,7 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
         print("FATAL: no base with several references", file=sys.stderr)
         return 1
 
-    def narinfo_for(b, sig: bytes, flip_size: bool) -> tuple[str, bytes]:
+    def narinfo_for(b, sig: bytes, flip_size: bool, name: str = KEY_NAME) -> tuple[str, bytes]:
         """The base's narinfo with no CA line (a content-addressed path is
         trusted with no signature at all), this Sig, and NarSize's last digit
         with bit 0 flipped when asked: one bit of the fingerprint."""
@@ -308,7 +337,7 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
             if k == "CA":
                 continue
             if k == "Sig":
-                line = f"Sig: {KEY_NAME}:{base64.b64encode(sig).decode()}"
+                line = f"Sig: {name}:{base64.b64encode(sig).decode()}"
             if k == "NarSize" and flip_size:
                 v2 = v[:-1] + chr(ord(v[-1]) ^ 1)
                 line = f"NarSize: {v2}"
@@ -317,12 +346,12 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
             lines.append(line)
         return "\n".join(lines) + "\n", msg
 
-    def host_verdict(n: int, b, a: bytes, text: str) -> str:
+    def host_verdict(n: int, b, a: bytes, text: str, name: str = KEY_NAME) -> str:
         d = tmp / "verify" / f"{n:03d}"
         d.mkdir(parents=True)
         shutil.copy(cache / "nix-cache-info", d / "nix-cache-info")
         (d / f"{b['hash']}.narinfo").write_text(text)
-        key = f"{KEY_NAME}:{base64.b64encode(a).decode()}"
+        key = f"{name}:{base64.b64encode(a).decode()}"
         r = subprocess.run(["nix", "store", "verify", "--store", f"file://{d}", "--no-contents",
                             "--sigs-needed", "1", "--trusted-public-keys", key, b["path"]],
                            capture_output=True, text=True)
@@ -332,32 +361,48 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
             return "fail"
         raise SystemExit(f"FATAL: nix store verify exited {r.returncode}: {r.stderr.strip()}")
 
+    # The second key's signatures, from its own cache: the same paths, so the
+    # same fingerprints.
+    todo2 = []
+    for i, tag in KEY2_BASES:
+        b = bases[i]
+        f = narinfo_fields((cache2 / f"{b['hash']}.narinfo").read_text())
+        sigs = f.get("Sig", [])
+        assert len(sigs) == 1 and sigs[0].startswith(KEY2_NAME + ":"), sigs
+        sig2 = base64.b64decode(sigs[0].split(":", 1)[1])
+        todo2.append((b, f"key2-b{i:02d}-ok-{len(b['fp'])}", key2_a, sig2, False, True, True))
+        if tag:
+            neg = {t[0]: t[1:] for t in negatives(key2_a, sig2)}[tag]
+            todo2.append((b, f"key2-b{i:02d}-{tag}", *neg, False))
+
     lines = []                    # (label, A, sig, msg, verdict, reason)
     bad = 0
+    todo_all = []
     for i, b in enumerate(bases):
-        todo = [(f"b{i:02d}-ok-{len(b['fp'])}", key_a, b["sig"], False, True, True)]
+        todo_all.append((b, f"b{i:02d}-ok-{len(b['fp'])}", key_a, b["sig"], False, True, True, KEY_NAME))
         if i < n_bases - 1:
             tag, a, sig, flip, decodes = negatives(key_a, b["sig"])[i]
-            todo.append((f"b{i:02d}-{tag}", a, sig, flip, decodes, False))
-        for label, a, sig, flip, decodes, as_signed in todo:
-            text, msg = narinfo_for(b, sig, flip)
-            rule = byte_rule(a, sig)
-            if as_signed:
-                want, reason = "ok", ""
-                assert rule is None
-            else:
-                want = "fail"
-                reason = rule or ("mismatch" if decodes else "a-invalid")
-            got = host_verdict(len(lines), b, a, text)
-            if got != want:
-                print(f"DISAGREES {label}: built to be {want} {reason}, nix store verify says {got}",
-                      file=sys.stderr)
-                bad += 1
-            if want == "ok" and not openssl_verifies(tmp, a, sig, msg):
-                print(f"DISAGREES {label}: nix says ok, openssl rejects the message as built",
-                      file=sys.stderr)
-                bad += 1
-            lines.append((label, a, sig, msg, want, reason))
+            todo_all.append((b, f"b{i:02d}-{tag}", a, sig, flip, decodes, False, KEY_NAME))
+    todo_all += [(*t, KEY2_NAME) for t in todo2]
+    for b, label, a, sig, flip, decodes, as_signed, name in todo_all:
+        text, msg = narinfo_for(b, sig, flip, name)
+        rule = byte_rule(a, sig)
+        if as_signed:
+            want, reason = "ok", ""
+            assert rule is None
+        else:
+            want = "fail"
+            reason = rule or ("mismatch" if decodes else "a-invalid")
+        got = host_verdict(len(lines), b, a, text, name)
+        if got != want:
+            print(f"DISAGREES {label}: built to be {want} {reason}, nix store verify says {got}",
+                  file=sys.stderr)
+            bad += 1
+        if want == "ok" and not openssl_verifies(tmp, a, sig, msg):
+            print(f"DISAGREES {label}: nix says ok, openssl rejects the message as built",
+                  file=sys.stderr)
+            bad += 1
+        lines.append((label, a, sig, msg, want, reason))
     if bad:
         print(f"FATAL: {bad} line(s) where the host disagrees", file=sys.stderr)
         return 1
@@ -369,6 +414,10 @@ def host_in(tmp: Path, out: Path, nix_version: str, sodium_name: str) -> int:
         f"Made {datetime.date.today().isoformat()} by scripts/gen-sig-vectors.py ({nix_version},",
         f"{sodium_name} in its closure). Key {pk};",
         "its secret half was generated for this run and deleted after signing.",
+        f"The key2-* lines: key {pk2},",
+        f"generated until its A's sign bit (byte 31's top bit, here {key2_a[31] >> 7}) was not the",
+        f"first key's ({key_a[31] >> 7}) -- rule 5 negates x by it -- and deleted after signing",
+        f"b{KEY2_BASES[0][0]:02d}, b{KEY2_BASES[1][0]:02d} and b{KEY2_BASES[2][0]:02d}'s paths in a cache of its own.",
         "Each 'ok' line is a store path's fingerprint as signed; the line after it",
         "changes one thing. Every line's verdict is `nix store verify --no-contents",
         "--sigs-needed 1 --trusted-public-keys <A>` on a narinfo with that Sig (exit 0",
